@@ -1,0 +1,36 @@
+# Build output
+build/
+**/build/
+
+# ESP-IDF generated configuration
+sdkconfig
+sdkconfig.old
+**/sdkconfig
+**/sdkconfig.old
+
+# Managed components (restored from idf_component.yml)
+managed_components/
+**/managed_components/
+
+# Component manager cache
+.sdk/
+**/.sdk/
+
+# IDE / editor
+.vscode/
+.idea/
+*.code-workspace
+compile_commands.json
+.clangd/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.swp
+*~
