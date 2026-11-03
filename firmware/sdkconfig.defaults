@@ -17,8 +17,11 @@ CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
-# Console on native USB Serial/JTAG; the terminal UART is a separate port
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# Console: UART0 (routed to the on-board USB-UART bridge) with the native
+# USB Serial/JTAG as a secondary console. The terminal UART is UART1 and is
+# not affected by either console.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
 
 # Main task stack (SSH and menu work will need headroom)
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

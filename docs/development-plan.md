@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 项目名称 | ESPSerialSSH |
-| 文档版本 | v1.1 |
+| 文档版本 | v1.2 |
 | 文档日期 | 2026-11-04 |
 | 文档状态 | 基线已确认 |
 | 文档类型 | 开发计划（分阶段实施） |
@@ -935,6 +935,14 @@ P0 → P1 → P2 → P3 → P4 → P6 → P7 → P8 → P9 → P10 → P11
 - P5 应尽早并行启动，避免后期集中暴露 VT100 兼容问题；
 - 建议第 1 周就准备好局域网 Ubuntu Server 26.04 LTS 和 Tera Term 环境。
 
+### 6.4 进度记录
+
+| 阶段 | 完成日期 | 实际工时 | 结果 | 备注 |
+|---|---|---|---|---|
+| P0 | 2026-11-04 | 约 0.5 天 | 通过 | ESP-IDF v5.5.6；libssh2 1.1.0 编译通过；16 MB Flash / 8 MB Octal PSRAM 实测正常；COM6（CH343）烧录与心跳日志正常；镜像 202,241 字节 |
+
+> P0 剩余 P1 优先级项（host 单元测试框架、CI）在 P1/P11 阶段补齐。
+
 ---
 
 ## 7. 开发环境与准备
@@ -951,6 +959,11 @@ P0 → P1 → P2 → P3 → P4 → P6 → P7 → P8 → P9 → P10 → P11
    - CPU 240 MHz；
    - FreeRTOS tick = 1000 Hz；
    - 分区表使用自定义 `partitions.csv`。
+
+> **本机环境（2026-11-04 实测）**：ESP-IDF 位于 `D:\Tools\Elec\esp\v5.5.6\esp-idf`，Python 环境位于 `C:\Espressif\tools\python\v5.5.6\venv`。每次打开新终端先执行：
+> `& "C:\Espressif\tools\Microsoft.v5.5.6.PowerShell_profile.ps1"`
+> 不要使用 `export.ps1`，它默认查找 `%USERPROFILE%\.espressif`，与本机 EIM 布局不符。
+> 开发板 USB-UART 实测为 **CH343（COM6）**；控制台配置为 UART0 主 + USB Serial/JTAG 辅助，终端 UART1 不受影响。
 
 ### 7.2 硬件准备
 
@@ -1115,3 +1128,4 @@ dependencies:
 |---|---|---|
 | v1.0 | 2026-11-04 | 基于已确认条件（N16R8、真实 VT100 9600、局域网 Linux SSH 主机、Tera Term 先行）形成正式开发计划；测试细节拆分至 `docs/test-plan.md` |
 | v1.1 | 2026-11-04 | 更新 Q-01～Q-08：Liberty Freedom 100/DB25、9600 8N1/80×24、无流控、Ubuntu Server 26.04 LTS；按最简化原则移除旧算法兼容与 Flash/NVS 加密任务 |
+| v1.2 | 2026-11-04 | 回填 P0 执行结果：ESP-IDF v5.5.6 构建通过、libssh2 1.1.0 编译通过、16 MB Flash/8 MB PSRAM 实测正常、CH343 COM6 烧录成功；补充本机环境与进度记录 |

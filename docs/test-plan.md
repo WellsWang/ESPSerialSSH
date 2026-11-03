@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 项目名称 | ESPSerialSSH |
-| 文档版本 | v1.1 |
+| 文档版本 | v1.2 |
 | 文档日期 | 2026-11-04 |
 | 文档状态 | 基线已确认 |
 | 文档类型 | 测试计划（分阶段验证） |
@@ -375,6 +375,23 @@ sudo systemctl restart ssh
 | P0-T08 | C | P0 | 拉取 libssh2 组件并编译 | 依赖下载成功，头文件可引用 |
 | P0-T09 | C | P1 | 运行 host 单元测试占位用例 | 测试框架可执行 |
 | P0-T10 | C | P1 | CI 触发一次 PR | build/host test/size 全部通过 |
+
+**执行记录（2026-11-04）：**
+
+| 用例 | 结果 | 实测值 |
+|---|---|---|
+| P0-T01 | 通过 | ESP-IDF v5.5.6 |
+| P0-T02 | 通过 | `set-target esp32s3` + `build` 成功 |
+| P0-T03 | 通过 | COM6（CH343 USB-UART），启动日志正常 |
+| P0-T04 | 通过 | `fullclean` 后重新构建成功 |
+| P0-T05 | 通过 | 镜像 202,241 字节；4 MB app 分区剩余 95% |
+| P0-T06 | 通过 | nvs 64K / phy 4K / factory 4M / storage 1M |
+| P0-T07 | 通过 | 8 MB Octal PSRAM，80 MHz，启动后 8189 KB 可用 |
+| P0-T08 | 通过 | `skuodi/libssh2_esp` 1.1.0 下载并编译成功 |
+| P0-T09 | 未执行 | P1 优先级，host 测试框架待建 |
+| P0-T10 | 未执行 | P1 优先级，CI 待建 |
+
+> 实际板载 USB-UART 为 CH343（非 CP210x）；控制台使用 UART0（GPIO43/44），原生 USB Serial/JTAG 作为辅助控制台。终端 UART 仍为 UART1，不受影响。
 
 **退出：** P0 全通过，size 基线归档。
 
@@ -807,3 +824,4 @@ ESP-IDF 版本：
 |---|---|---|
 | v1.0 | 2026-11-04 | 基于已确认条件（N16R8、真实 VT100 9600、局域网 Linux SSH 主机、Tera Term 先行）形成正式测试计划；与 `docs/development-plan.md` 阶段一一对应 |
 | v1.1 | 2026-11-04 | 更新终端为 Liberty Freedom 100（DB25，9600 8N1，80×24，无流控）、服务器为 Ubuntu Server 26.04 LTS；流控/7E1/132 列/旧算法/加密相关用例降为 P2 或标注不适用 |
+| v1.2 | 2026-11-04 | 回填 P0 执行记录（P0-T01～P0-T08 通过，P0-T09/T10 为 P1 优先级待补）；记录 CH343 COM6、UART0 控制台和实测资源数据 |

@@ -55,12 +55,27 @@ Serial/JTAG port is used for the console; the terminal UART is a separate port.
 
 ## P0 acceptance
 
-- [ ] `idf.py build` succeeds with ESP-IDF v5.5.6
-- [ ] `skuodi/libssh2_esp` 1.1.0 is downloaded and compiled
-- [ ] Board boots and logs flash size 16 MB
-- [ ] Board logs 8 MB octal PSRAM
-- [ ] Heartbeat messages appear every 5 seconds
-- [ ] `storage` partition is present in the partition table
+- [x] `idf.py build` succeeds with ESP-IDF v5.5.6
+- [x] `skuodi/libssh2_esp` 1.1.0 is downloaded and compiled
+- [x] Board boots and logs flash size 16 MB
+- [x] Board logs 8 MB octal PSRAM
+- [x] Heartbeat messages appear every 5 seconds
+- [x] `storage` partition is present in the partition table
+
+Verified on 2026-11-04 with:
+
+| Item | Observed value |
+|---|---|
+| Serial port | CH343 USB-UART, `COM6` |
+| Console | UART0 on GPIO43/44 (secondary: USB Serial/JTAG) |
+| Chip | ESP32-S3, 2 cores, rev v0.2 |
+| Flash | 16 MB (detected chip: boya) |
+| PSRAM | 8 MB octal, 80 MHz, 8189 KB free after boot |
+| App size | 0x31670 bytes, 95% of the 4 MB app partition free |
+
+> The on-board USB-UART bridge is a CH343, not the CP210x used on some
+> DevKitC-1 revisions. Both work the same way; use the port that appears as
+> `USB-Enhanced-SERIAL CH343` in Device Manager.
 
 ## Documents
 
