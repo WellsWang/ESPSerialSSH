@@ -77,6 +77,40 @@ Verified on 2026-11-04 with:
 > DevKitC-1 revisions. Both work the same way; use the port that appears as
 > `USB-Enhanced-SERIAL CH343` in Device Manager.
 
+## P1 software status
+
+UART1 (GPIO17 TX / GPIO18 RX) is implemented with 4 KB RX and TX ring buffers,
+error counters and an optional loopback self-test.
+
+At boot the firmware tries an external loopback first. If no data comes back it
+automatically switches to the ESP32-S3 internal loopback so the driver can still
+be validated without a jumper wire. Internal loopback results (2026-11-04):
+
+```text
+9600  8N1: PASS  948 B/s
+19200 8N1: PASS 1891 B/s
+38400 8N1: PASS 3772 B/s
+57600 8N1: PASS 5642 B/s
+115200 8N1: PASS 11195 B/s
+9600  7E1: PASS  950 B/s
+```
+
+Still pending hardware: external loopback, MAX3232 / RS-232 levels, the physical
+button and the on-board LED pin.
+
+Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `ESPSERIALSSH_UART_TX_GPIO` | 17 | UART1 TX |
+| `ESPSERIALSSH_UART_RX_GPIO` | 18 | UART1 RX |
+| `ESPSERIALSSH_UART_BAUD` | 9600 | Default baud rate |
+| `ESPSERIALSSH_BUTTON_GPIO` | 4 | Configuration button |
+| `ESPSERIALSSH_UART_SELFTEST` | y | Run loopback self-test at boot |
+
+Disable `UART_SELFTEST` to get echo mode, which echoes every byte received on
+UART1 back to the sender.
+
 ## Documents
 
 - `docs/requirements.md` - requirements baseline

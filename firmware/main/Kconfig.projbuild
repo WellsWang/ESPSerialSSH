@@ -1,0 +1,37 @@
+menu "ESPSerialSSH"
+
+config ESPSERIALSSH_UART_TX_GPIO
+    int "Terminal UART TX GPIO"
+    default 17
+    range 0 48
+    help
+      UART1 TX pin connected to the RS-232 transceiver (or to RX for the
+      TTL loopback self-test).
+
+config ESPSERIALSSH_UART_RX_GPIO
+    int "Terminal UART RX GPIO"
+    default 18
+    range 0 48
+
+config ESPSERIALSSH_UART_BAUD
+    int "Terminal UART default baud rate"
+    default 9600
+    range 1200 921600
+
+config ESPSERIALSSH_BUTTON_GPIO
+    int "Configuration button GPIO"
+    default 4
+    range 0 48
+    help
+      Active-low button with internal pull-up. Short press logs UART statistics
+      during P1.
+
+config ESPSERIALSSH_UART_SELFTEST
+    bool "Run TTL loopback self-test at boot"
+    default y
+    help
+      Sends a deterministic pattern on UART1 TX and checks it on UART1 RX.
+      Connect the TX and RX GPIOs with a jumper wire. Disable this option to
+      run echo mode with an external serial peer instead.
+
+endmenu
