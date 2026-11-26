@@ -110,8 +110,25 @@ Internal loopback (no jumper), verified 2026-11-04:
 9600  7E1: PASS  950 B/s
 ```
 
-Still pending hardware: 10-minute sustained throughput, MAX3232 / RS-232 levels,
-the physical button and the on-board LED pin.
+Sustained soak (600 s per baud rate, `sdkconfig.soak`), verified 2026-11-26:
+
+```text
+9600  8N1: PASS 570,368 B in 600.5 s (950 B/s)     mismatch=0
+115200 8N1: PASS 6,678,528 B in 600.0 s (11130 B/s) mismatch=0
+soak PASSED
+```
+
+Build and run the soak profile:
+
+```powershell
+idf.py -B build-soak -DSDKCONFIG=build-soak/sdkconfig `
+        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.soak' build
+idf.py -B build-soak -p COM6 flash
+python ..\tools\serial_capture.py --port COM6 --seconds 1230 --output soak-full.log
+```
+
+Still pending hardware: MAX3232 / RS-232 levels, the physical button and the
+on-board LED pin.
 
 Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
 
