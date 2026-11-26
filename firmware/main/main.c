@@ -25,6 +25,7 @@
 #include "sdkconfig.h"
 #include "terminal_uart.h"
 #include "uart_selftest.h"
+#include "uart_soak.h"
 
 static const char *TAG = "espserialssh";
 
@@ -122,7 +123,13 @@ void app_main(void)
     ESP_ERROR_CHECK(board_button_init(CONFIG_ESPSERIALSSH_BUTTON_GPIO,
                                       button_callback, NULL));
 
-#if CONFIG_ESPSERIALSSH_UART_SELFTEST
+#if CONFIG_ESPSERIALSSH_UART_SOAK
+    static const int soak_bauds[] = {9600, 115200};
+    uart_soak_run(&config, soak_bauds,
+                  sizeof(soak_bauds) / sizeof(soak_bauds[0]),
+                  CONFIG_ESPSERIALSSH_SOAK_SECONDS);
+    ESP_LOGI(TAG, "soak finished; heartbeat every 30 s");
+#elif CONFIG_ESPSERIALSSH_UART_SELFTEST
     uart_selftest_run(&config);
     ESP_LOGI(TAG, "self-test finished; heartbeat every 30 s");
 #else

@@ -34,4 +34,21 @@ config ESPSERIALSSH_UART_SELFTEST
       Connect the TX and RX GPIOs with a jumper wire. Disable this option to
       run echo mode with an external serial peer instead.
 
+config ESPSERIALSSH_UART_SOAK
+    bool "Run sustained loopback soak test at boot"
+    default n
+    help
+      Streams pseudo-random data on UART1 TX and verifies every byte on UART1
+      RX for the configured duration. Requires an external TX-RX jumper. This
+      option takes precedence over the self-test.
+
+config ESPSERIALSSH_SOAK_SECONDS
+    int "Soak duration per baud rate (seconds)"
+    depends on ESPSERIALSSH_UART_SOAK
+    default 600
+    range 10 3600
+    help
+      Duration of each soak phase. The soak runs 9600 8N1 and 115200 8N1 in
+      sequence, so the total run time is twice this value.
+
 endmenu

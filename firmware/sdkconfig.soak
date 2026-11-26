@@ -1,0 +1,12 @@
+# Soak test profile (P1-T02/T03/T08/T09).
+#
+# Build with:
+#   idf.py -B build-soak -DSDKCONFIG=build-soak/sdkconfig \
+#           -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.soak" build
+#
+# The soak runs 9600 8N1 then 115200 8N1, CONFIG_ESPSERIALSSH_SOAK_SECONDS each.
+# GPIO17 and GPIO18 must be connected with a jumper wire.
+
+CONFIG_ESPSERIALSSH_UART_SOAK=y
+CONFIG_ESPSERIALSSH_UART_SELFTEST=n
+CONFIG_ESPSERIALSSH_SOAK_SECONDS=600
