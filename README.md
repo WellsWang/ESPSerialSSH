@@ -84,7 +84,22 @@ error counters and an optional loopback self-test.
 
 At boot the firmware tries an external loopback first. If no data comes back it
 automatically switches to the ESP32-S3 internal loopback so the driver can still
-be validated without a jumper wire. Internal loopback results (2026-11-04):
+be validated without a jumper wire.
+
+External loopback (GPIO17↔GPIO18 jumper), verified 2026-11-26:
+
+```text
+9600  8N1: PASS  950 B/s
+19200 8N1: PASS 1898 B/s
+38400 8N1: PASS 3772 B/s
+57600 8N1: PASS 5642 B/s
+115200 8N1: PASS 11192 B/s
+9600  7E1: PASS  948 B/s
+self-test PASSED (external loopback)
+rx=6144 tx=6144 rx_ovf=0 tx_drop=0 frame=0 parity=0 break=0 fifo=0
+```
+
+Internal loopback (no jumper), verified 2026-11-04:
 
 ```text
 9600  8N1: PASS  948 B/s
@@ -95,8 +110,8 @@ be validated without a jumper wire. Internal loopback results (2026-11-04):
 9600  7E1: PASS  950 B/s
 ```
 
-Still pending hardware: external loopback, MAX3232 / RS-232 levels, the physical
-button and the on-board LED pin.
+Still pending hardware: 10-minute sustained throughput, MAX3232 / RS-232 levels,
+the physical button and the on-board LED pin.
 
 Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
 
