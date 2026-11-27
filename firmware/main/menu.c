@@ -556,20 +556,62 @@ static void render_item_row(const menu_t *menu, menu_screen_t *screen, int index
     menu_screen_puts(screen, row, value_col, value);
 }
 
-bool menu_render_item_row(const menu_t *menu, menu_screen_t *screen, int index,
-                          char *out, size_t out_size, size_t *written)
+static bool screen_rows_equal(const menu_screen_t *a, const menu_screen_t *b,
+                              int row)
 {
-    if (index < 0 || index >= item_count(menu)) {
-        return false;
+    for (int col = 0; col < b->cols; col++) {
+        char ca = (col < a->cols) ? a->text[row][col] : 0;
+        if (ca != b->text[row][col]) {
+            return false;
+        }
+        if (a->inverse[row][col] != b->inverse[row][col]) {
+            return false;
+        }
     }
-    int row = 2 + index;
-    if (row > MENU_ROWS - 4) {
+    return true;
+}
+
+bool menu_screen_diff(const menu_screen_t *previous, const menu_screen_t *current,
+                      char *out, size_t out_size, size_t *written,
+                      int *rows_changed)
+{
+    if (current == NULL || out == NULL || out_size == 0) {
         return false;
     }
 
-    int colon_col = screen->cols >= 120 ? 34 : 26;
-    render_item_row(menu, screen, index, 6, colon_col, colon_col + 2);
-    return emit_row(screen, row, out, out_size, written);
+    size_t pos = 0;
+    int count = 0;
+    bool full = (previous == NULL) || (previous->cols != current->cols);
+
+    if (full) {
+        const char *clear = "\x1b[2J";
+        size_t len = strlen(clear);
+        if (out_size <= len) {
+            return false;
+        }
+        memcpy(out, clear, len);
+        pos = len;
+    }
+
+    for (int row = 0; row < MENU_ROWS; row++) {
+        if (!full && screen_rows_equal(previous, current, row)) {
+            continue;
+        }
+        size_t n = 0;
+        if (!emit_row(current, row, out + pos, out_size - pos, &n)) {
+            return false;
+        }
+        pos += n;
+        count++;
+    }
+
+    if (written != NULL) {
+        *written = pos;
+    }
+    if (rows_changed != NULL) {
+        *rows_changed = count;
+    }
+    return true;
 }
 
 void menu_render(const menu_t *menu, menu_screen_t *screen)

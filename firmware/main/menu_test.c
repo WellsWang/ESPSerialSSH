@@ -19,6 +19,7 @@ static int s_failures;
 
 static menu_t g_menu;
 static menu_screen_t g_screen;
+static menu_screen_t g_prev;
 static char g_ansi[16384];
 
 static int g_save_calls;
@@ -506,6 +507,78 @@ static void test_toggles_and_enums(void)
     end_group("P3-extras", before);
 }
 
+static int diff_rows(size_t *bytes)
+{
+    size_t written = 0;
+    int rows = 0;
+    if (!menu_screen_diff(&g_prev, &g_screen, g_ansi, sizeof(g_ansi), &written,
+                          &rows)) {
+        return -1;
+    }
+    if (bytes != NULL) {
+        *bytes = written;
+    }
+    return rows;
+}
+
+static void test_partial_refresh(void)
+{
+    int before = s_failures;
+    begin_group("P3 partial refresh: only changed rows are transmitted");
+
+    start(1000);
+
+    /* Moving the selection changes the old and the new highlighted row. */
+    g_prev = g_screen;
+    press(MENU_KEY_DOWN, 1100);
+    size_t bytes = 0;
+    int rows = diff_rows(&bytes);
+    check(rows == 2, "selection move repaints two rows");
+    check(bytes > 0 && bytes < 700, "two rows cost a few hundred bytes");
+
+    /* Open the SSID editor on the Network page. */
+    press('1', 1200);
+    press(MENU_KEY_ENTER, 1300);
+    press(MENU_KEY_ENTER, 1400);
+    check(g_menu.state == MENU_STATE_EDIT, "SSID editor is open");
+
+    /* Typing only touches the edited row (the draft, and therefore the
+     * 'modified' marker, changes on commit). */
+    g_prev = g_screen;
+    press('X', 1500);
+    rows = diff_rows(&bytes);
+    check(rows == 1, "typing repaints the edited row only");
+    check(bytes > 0 && bytes < 300, "one row costs under 300 bytes");
+
+    g_prev = g_screen;
+    press('Y', 1600);
+    rows = diff_rows(&bytes);
+    check(rows == 1, "following characters repaint one row only");
+
+    /* Committing writes the draft, so the banner gains 'modified'. */
+    g_prev = g_screen;
+    press(MENU_KEY_ENTER, 1700);
+    rows = diff_rows(&bytes);
+    check(rows == 2, "commit repaints banner and row");
+
+    /* An unchanged frame must not produce any output at all. */
+    g_prev = g_screen;
+    rows = diff_rows(&bytes);
+    check(rows == 0, "unchanged screen emits no rows");
+    check(bytes == 0, "unchanged screen emits no bytes");
+
+    /* Forced full repaint (Ctrl+L). */
+    size_t written = 0;
+    int full_rows = 0;
+    check(menu_screen_diff(NULL, &g_screen, g_ansi, sizeof(g_ansi), &written,
+                           &full_rows),
+          "forced full redraw succeeds");
+    check(full_rows == MENU_ROWS, "full redraw sends all 24 rows");
+    check(written > 1200, "full redraw is much larger than a row update");
+
+    end_group("P3-partial", before);
+}
+
 int menu_test_run(void)
 {
     s_checks = 0;
@@ -522,6 +595,7 @@ int menu_test_run(void)
     test_ascii_and_ansi();
     test_wide_screen();
     test_toggles_and_enums();
+    test_partial_refresh();
 
     printf("[menu-test] %d checks, %d failure(s): %s\n", s_checks, s_failures,
            s_failures == 0 ? "ALL PASS" : "FAILED");

@@ -239,6 +239,11 @@ value, Esc goes back. Passwords are masked while typing and on screen. A failed
 validation keeps the editor open and shows the exact reason. The idle timeout
 (default 600 s) discards unsaved changes and closes the menu.
 
+The screen is rendered into a character grid in RAM and only the rows that
+changed are transmitted, so a selection move costs about 80 bytes instead of the
+1,694 bytes of a full repaint (81 ms instead of 1.8 s at 9600 baud). Ctrl+L
+forces a full repaint after line noise.
+
 Build and flash the menu profile:
 
 ```powershell
@@ -268,7 +273,7 @@ python tools\menu_probe.py --port COM3 --save-name VT100-GW
 |  10) Power save          : Off
 ```
 
-Menu unit tests (89 assertions, no NVS access):
+Menu unit tests (101 assertions, no NVS access):
 
 ```powershell
 idf.py -B build-menutest -DSDKCONFIG=build-menutest/sdkconfig `
@@ -276,7 +281,7 @@ idf.py -B build-menutest -DSDKCONFIG=build-menutest/sdkconfig `
 ```
 
 ```text
-[menu-test] 89 checks, 0 failure(s): ALL PASS
+[menu-test] 101 checks, 0 failure(s): ALL PASS
 ```
 
 ## Documents

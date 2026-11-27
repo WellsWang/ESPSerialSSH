@@ -39,6 +39,13 @@ void menu_screen_fill(menu_screen_t *screen, int row, int col, int count,
 bool menu_screen_to_ansi(const menu_screen_t *screen, char *out, size_t out_size,
                          size_t *written);
 
+/* Serialise only the rows that differ from `previous`. `previous == NULL`, or a
+ * different column count, forces a full redraw. `rows_changed` receives the
+ * number of rows emitted. */
+bool menu_screen_diff(const menu_screen_t *previous, const menu_screen_t *current,
+                      char *out, size_t out_size, size_t *written,
+                      int *rows_changed);
+
 /* -------------------------------------------------------------------------- */
 /* Keys                                                                       */
 /* -------------------------------------------------------------------------- */
@@ -52,6 +59,7 @@ enum {
     MENU_KEY_ENTER,
     MENU_KEY_ESC,
     MENU_KEY_BACKSPACE,
+    MENU_KEY_REDRAW,   /* Ctrl+L: repaint everything */
 };
 
 /* -------------------------------------------------------------------------- */
@@ -168,11 +176,6 @@ bool menu_handle_key(menu_t *menu, int key, uint32_t now_ms);
 bool menu_tick(menu_t *menu, uint32_t now_ms);
 
 void menu_render(const menu_t *menu, menu_screen_t *screen);
-
-/* Re-render a single item row and serialise just that row. Used while typing so
- * a 9600 baud link does not have to redraw the whole screen per keystroke. */
-bool menu_render_item_row(const menu_t *menu, menu_screen_t *screen, int index,
-                          char *out, size_t out_size, size_t *written);
 
 bool menu_has_unsaved(const menu_t *menu);
 bool menu_wants_exit(const menu_t *menu);

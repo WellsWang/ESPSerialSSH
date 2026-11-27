@@ -25,7 +25,8 @@
 #define ANSI_BUF_SIZE 16384
 
 static menu_t s_menu;
-static menu_screen_t s_screen;
+static menu_screen_t s_screen;   /* what the terminal currently shows */
+static menu_screen_t s_next;     /* freshly rendered frame */
 static char s_ansi[ANSI_BUF_SIZE];
 
 static app_config_t *s_live_config;
@@ -90,6 +91,8 @@ static int read_key(uint32_t timeout_ms)
     case 0x7F:
     case 0x08:
         return MENU_KEY_BACKSPACE;
+    case 0x0C:
+        return MENU_KEY_REDRAW;
     default:
         return (ch >= 0x20 && ch < 0x7F) ? ch : MENU_KEY_NONE;
     }
@@ -145,15 +148,24 @@ static void fill_diagnostics(menu_t *menu)
              esp_get_idf_version());
 }
 
-static void draw(const menu_t *menu)
+static void draw(bool force_full)
 {
-    menu_render(menu, &s_screen);
+    fill_diagnostics(&s_menu);
+    menu_render(&s_menu, &s_next);
 
     size_t written = 0;
-    if (!menu_screen_to_ansi(&s_screen, s_ansi, sizeof(s_ansi), &written)) {
+    int rows = 0;
+    if (!menu_screen_diff(force_full ? NULL : &s_screen, &s_next, s_ansi,
+                          sizeof(s_ansi), &written, &rows)) {
         ESP_LOGE(TAG, "screen does not fit the %u byte output buffer",
                  (unsigned)sizeof(s_ansi));
         return;
+    }
+
+    s_screen = s_next;
+
+    if (rows == 0 || written == 0) {
+        return; /* nothing visible changed */
     }
 
     size_t sent = terminal_uart_write((const uint8_t *)s_ansi, written,
@@ -175,19 +187,6 @@ static void clear_screen(void)
 /* Menu session                                                               */
 /* -------------------------------------------------------------------------- */
 
-static void draw_edit_row(void)
-{
-    if (s_menu.state != MENU_STATE_EDIT) {
-        return;
-    }
-    size_t written = 0;
-    if (!menu_render_item_row(&s_menu, &s_screen, s_menu.edit_field, s_ansi,
-                              sizeof(s_ansi), &written)) {
-        return;
-    }
-    terminal_uart_write((const uint8_t *)s_ansi, written, pdMS_TO_TICKS(500));
-}
-
 static void run_menu_session(void)
 {
     bool configured = config_is_configured(s_live_config);
@@ -205,32 +204,20 @@ static void run_menu_session(void)
 
     s_open = true;
     board_led_set_state(BOARD_LED_MENU);
-    draw(&s_menu);
+    draw(true);
 
     while (!menu_wants_exit(&s_menu)) {
         int key = read_key(200);
-        bool redraw = false;
-        bool row_only = false;
 
-        if (key != MENU_KEY_NONE) {
-            redraw = menu_handle_key(&s_menu, key, now_ms());
-            /* While typing, only the edited row changes: redrawing the whole
-             * 80x24 screen would cost ~2.5 s per key at 9600 baud. */
-            row_only = s_menu.state == MENU_STATE_EDIT &&
-                       (key == MENU_KEY_BACKSPACE ||
-                        (key >= 0x20 && key <= 0x7E));
+        if (key == MENU_KEY_REDRAW) {
+            draw(true); /* Ctrl+L: repaint after line noise */
+            continue;
+        }
+        if (key != MENU_KEY_NONE && menu_handle_key(&s_menu, key, now_ms())) {
+            draw(false);
         }
         if (menu_tick(&s_menu, now_ms())) {
-            redraw = true;
-            row_only = false;
-        }
-        if (redraw) {
-            if (row_only) {
-                draw_edit_row();
-            } else {
-                fill_diagnostics(&s_menu);
-                draw(&s_menu);
-            }
+            draw(false);
         }
     }
 

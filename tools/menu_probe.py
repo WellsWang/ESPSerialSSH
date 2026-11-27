@@ -26,6 +26,7 @@ KEYS = {
     "ENTER": b"\r",
     "ESC": b"\x1b",
     "BACKSPACE": b"\x7f",
+    "CTRL_L": b"\x0c",
 }
 
 
@@ -104,18 +105,22 @@ class Screen:
 
 
 def read_quiet(ser: serial.Serial, screen: Screen, quiet: float = 0.6,
-               limit: float = 8.0) -> None:
+               limit: float = 8.0) -> int:
     # A full-screen redraw at 9600 baud takes about 2.5 s to drain, so the
-    # budget has to be much larger than the transfer time.
+    # budget has to be much larger than the transfer time. Returns the number
+    # of bytes received, which is the interesting number for partial refresh.
     deadline = time.time() + limit
     last = time.time()
+    total = 0
     while time.time() < deadline:
         data = ser.read(4096)
         if data:
+            total += len(data)
             screen.feed(data)
             last = time.time()
         elif time.time() - last > quiet:
             break
+    return total
 
 
 def send(ser: serial.Serial, name: str) -> None:
@@ -131,11 +136,21 @@ def show(title: str, screen: Screen) -> None:
 
 
 def tour(ser: serial.Serial, screen: Screen) -> None:
-    # Force one redraw (the menu may have opened before we connected).
+    # Ctrl+L forces a full repaint, so the probe can rebuild the screen even if
+    # it connected after the menu was already drawn. The firmware normally only
+    # sends the rows that changed.
+    read_quiet(ser, screen)
+    send(ser, "CTRL_L")
+    full_bytes = read_quiet(ser, screen)
+    show("main menu", screen)
+    print(f"[probe] full repaint: {full_bytes} bytes")
+
     send(ser, "DOWN")
+    move_bytes = read_quiet(ser, screen)
+    print(f"[probe] one selection move: {move_bytes} bytes")
+    show("main menu after one DOWN", screen)
     send(ser, "UP")
     read_quiet(ser, screen)
-    show("main menu", screen)
 
     for label, page_key in (("Network", "1"), ("SSH", "2"), ("Serial", "3")):
         send(ser, page_key)
@@ -162,6 +177,8 @@ def tour(ser: serial.Serial, screen: Screen) -> None:
 
 
 def save_name(ser: serial.Serial, screen: Screen, name: str) -> None:
+    send(ser, "CTRL_L")
+    read_quiet(ser, screen)
     send(ser, "4")          # System
     send(ser, "ENTER")
     read_quiet(ser, screen)
