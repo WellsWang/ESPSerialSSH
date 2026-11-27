@@ -148,4 +148,5 @@ UART1 back to the sender.
 - `docs/requirements.md` - requirements baseline
 - `docs/development-plan.md` - phased development plan
 - `docs/test-plan.md` - test cases and acceptance mapping
+- `docs/hardware-wiring.md` - MAX3232 ↔ ESP32-S3 ↔ DB25 wiring guide
 - `docs/esp-idf-getting-started.md` - ESP-IDF onboarding

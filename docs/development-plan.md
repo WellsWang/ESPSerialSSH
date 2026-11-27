@@ -977,7 +977,7 @@ P0 → P1 → P2 → P3 → P4 → P6 → P7 → P8 → P9 → P10 → P11
 | 物品 | 数量 | 备注 |
 |---|---|---|
 | ESP32-S3-DevKitC-1 N16R8 | 1 | 主控 |
-| MAX3232 3.3 V 模块 | 1 | 至少 2 路驱动/接收 |
+| MAX3232 3.3 V 模块 | 1 | 至少 2 路驱动/接收；芯片级接线见 `docs/hardware-wiring.md` |
 | DB9 母座/DB25 适配器 | 1 套 | 按终端接口 |
 | USB-RS232 适配器 | 1 | FTDI/CH340，用于 Tera Term |
 | 杜邦线/breakout | 若干 | 联调测量 |
