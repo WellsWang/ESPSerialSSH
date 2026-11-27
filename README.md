@@ -186,6 +186,7 @@ Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
 | `ESPSERIALSSH_MENU_SELFTEST` | n | Run the P3 menu tests at boot |
 | `ESPSERIALSSH_WIFI` | y | Enable the Wi-Fi station |
 | `ESPSERIALSSH_WIFI_SOAK` | n | Drop and recover the link at boot |
+| `ESPSERIALSSH_SESSION` | n | Bridge UART1 to an SSH shell |
 
 Disable `UART_SELFTEST` to get echo mode, which echoes every byte received on
 UART1 back to the sender.
@@ -408,6 +409,40 @@ idf.py -B build-sshtest -p COM6 flash
 ```text
 ssh_test: ssh self-test PASSED (0 failure(s))
 ssh_test: 50 connect cycles: 0 failure(s), heap 205 -> 198 KB (delta 6376)
+```
+
+## Interactive shell (P7)
+
+`main/ssh_session.c` opens a `vt100` PTY of the configured size (80x24 by
+default), requests a shell and bridges the terminal UART to it. Server output
+goes through the P5 adapter; terminal input is forwarded unchanged, so Ctrl+C
+and other control characters work. A 1 KB send buffer absorbs typing bursts, and
+the loop polls every 10 ms.
+
+```text
+session: Wi-Fi ready (ip 192.168.1.117), opening the shell
+ssh: session ready in 831 ms
+session: shell open: TERM=vt100 80x24
+session: session ended (-4) after 30 s
+session: session closed: 8720 byte(s) from SSH, 266 to SSH
+session: shell open: TERM=vt100 80x24     <- reconnect
+```
+
+Session build and drive script:
+
+```powershell
+idf.py -B build-session -DSDKCONFIG=build-session/sdkconfig `
+        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.session' build
+idf.py -B build-session -p COM6 flash
+python tools\session_probe.py --port COM3 --baud 9600 --throughput 20000
+```
+
+```text
+[session] TERM is vt100: PASS
+[session] pty size 24x80: PASS
+[session] Ctrl-C interrupts: PASS
+[session] throughput: 20023 B in 20.9 s (956 B/s)
+[session] RESULT: PASS (0 failure(s))
 ```
 
 ## Documents

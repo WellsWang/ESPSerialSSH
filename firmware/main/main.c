@@ -18,6 +18,7 @@
 #include "menu.h"
 #include "ssh_client.h"
 #include "ssh_selftest.h"
+#include "ssh_session.h"
 #include "ssh_client.h"
 #include "ssh_util.h"
 #include "vt100.h"
@@ -323,6 +324,9 @@ void app_main(void)
 #elif CONFIG_ESPSERIALSSH_UART_MENU
     menu_start(&cfg);
     ESP_LOGI(TAG, "menu mode: short press the button to reopen the menu");
+#elif CONFIG_ESPSERIALSSH_SESSION
+    ssh_session_start(&cfg);
+    ESP_LOGI(TAG, "session mode: UART1 is bridged to the SSH shell");
 #else
     BaseType_t ok = xTaskCreate(echo_task, "uart_echo", 4096, NULL, 9, NULL);
     if (ok != pdPASS) {

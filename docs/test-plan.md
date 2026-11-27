@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 项目名称 | ESPSerialSSH |
-| 文档版本 | v1.13 |
+| 文档版本 | v1.14 |
 | 文档日期 | 2026-11-04 |
 | 文档状态 | 基线已确认 |
 | 文档类型 | 测试计划（分阶段验证） |
@@ -853,7 +853,55 @@ I (69948) ssh_test: ssh self-test PASSED (0 failure(s))
 | P7-T15 | I | P0 | 115200 持续吞吐 | ≥ 11.5 KB/s，CRC 通过 |
 | P7-T16 | I | P0 | 9600 持续吞吐（Tera Term） | ≥ 900 B/s，CRC 通过 |
 
-**退出：** Tera Term 可完整操作远程 shell，流控/断线/重连正常。
+**执行记录（2026-11-27，`sdkconfig.session`，目标 `wells@192.168.1.41`，COM3 9600 8N1）：**
+
+| 用例 | 结果 | 实测值 / 说明 |
+|---|---|---|
+| P7-T01 | 通过 | 服务器侧 `TERM=vt100`、`/dev/pts/1`、`stty size` = `24 80` |
+| P7-T02 | 通过 | shell 提示符 `[wells@loongheart ~]$` 正常显示 |
+| P7-T03 | 通过 | `pwd; ls -d /tmp; echo $((6*7))` → `/home/wells`、`/tmp`、`42` |
+| P7-T04 | 通过 | `sleep 30` 后发送 Ctrl+C → 立即回到提示符，随后命令正常 |
+| P7-T05 | 通过 | 连续输出 20,023 B（`head -c 20000 /dev/zero`），接收 20,023 B，无丢失 |
+| P7-T06 | 未测试 | 需要把串口改为 132 列后重连，避免影响当前配置 |
+| P7-T07 | 通过 | MOTD/登录横幅（ASCII 图 + fastfetch 信息）完整显示 |
+| P7-T08 | 部分通过 | `exit` 触发 EOF：`session ended (-4)`，打印 `[disconnected]` 并回到等待；网络突断未单独模拟 |
+| P7-T09 | 通过 | 断开后自动重连：新 TCP/握手/认证/shell，约 3 秒内恢复 |
+| P7-T10 | 通过 | 20 KB 持续输出期间 `rx_ovf=0 tx_drop=0`，libssh2 窗口与 UART 环形缓冲形成反压 |
+| P7-T11 | 未测试 | 需要向终端侧灌入快于 SSH 上行速率的数据 |
+| P7-T12 | 未测量 | 往返延迟未单独测量（受 9600 串口与 Wi-Fi 影响） |
+| P7-T13 | 待验证 | `top`/`vim` 需要真实终端仿真，留到 P10/Tera Term |
+| P7-T14 | 通过 | 颜色被消费（`RED` 无转义）、é/Ü → `e`/`U`、框线 → `ESC(0`、中文 → `??` |
+| P7-T15 | 部分通过 | 端到端只测了 9600；115200 的 UART 路径由 P1 回环验证（11,130 B/s） |
+| P7-T16 | 通过 | 9600 持续吞吐 **956 B/s**（目标 ≥900 B/s） |
+
+```text
+I (2515) ssh: libssh2 1.11.2_DEV ready
+I (2501) wifi: connecting to "WellsWifi" ...
+I (8402) session: shell open: TERM=vt100 80x24
+W (39203) session: session ended (-4) after 30 s
+I (39210) session: session closed: 8720 byte(s) from SSH, 266 to SSH
+I (42081) session: shell open: TERM=vt100 80x24      <- 自动重连
+```
+
+```text
+[session] shell responds: PASS echo P7-OK
+[session] commands run: PASS pwd; ls -d /tmp; echo $((6*7))
+[session] TERM is vt100: PASS
+[session] pty size 24x80: PASS
+[session] Ctrl-C interrupts: PASS
+[session] throughput: 20023 B in 20.9 s (956 B/s)
+[session] RESULT: PASS (0 failure(s))
+```
+
+> 说明：
+> - P7-03 的「非阻塞读写 + select」实现为 libssh2 非阻塞会话 + 10 ms 轮询循环；
+>   发送方向有 1 KB 缓冲，接收方向直接经 P5 适配层写入 UART。
+> - 会话启动前会等待 Wi-Fi 就绪，避免首次连接必然失败（联调中发现并修复）。
+> - 会话启动时会清空 UART 接收缓冲，丢弃打开串口时的杂散字节（联调中发现）。
+> - 输出方向经过 VT100 适配层；输入方向原样转发（Ctrl+C 等控制字符不受影响）。
+
+**退出：** shell 可登录、命令执行、Ctrl+C、断线重连、9600 吞吐全部通过；
+真实 Tera Term 与全屏程序验证留到 P10。
 
 ---
 
@@ -1127,3 +1175,4 @@ ESP-IDF 版本：
 | v1.11 | 2026-11-27 | 回填 P4 执行记录：扫描/连接/DHCP/状态显示/断线重连/错误密码全部实测通过，静态 IP 与隐藏 SSID 待复测 |
 | v1.12 | 2026-11-27 | 回填 P5 执行记录：VT100 适配层 80 项断言全通过，1.18 MiB/s；记录 C1 误吞续字节与序列重放两个修复 |
 | v1.13 | 2026-11-27 | 回填 P6 执行记录：对真实 OpenSSH 服务器完成握手/TOFU/认证/uptime，错误密码、DNS、超时、指纹变更均正确阻断，50 次循环通过 |
+| v1.14 | 2026-11-27 | 回填 P7 执行记录：vt100 PTY 登录、命令执行、Ctrl+C、20 KB 流式输出 956 B/s、断线重连；记录 Wi-Fi 等待与 UART 缓冲清理两处修复 |

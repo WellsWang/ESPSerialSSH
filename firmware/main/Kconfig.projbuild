@@ -52,6 +52,14 @@ config ESPSERIALSSH_WIFI
       Initialise the Wi-Fi driver and connect to the configured SSID at boot.
       Disable for pure serial/loopback testing.
 
+config ESPSERIALSSH_SESSION
+    bool "Open an interactive SSH shell on the terminal port"
+    default n
+    help
+      Connect to the configured server, request a vt100 PTY and forward the
+      terminal UART to the remote shell until the session ends. Reconnects with
+      backoff. Requires Wi-Fi and saved SSH credentials.
+
 config ESPSERIALSSH_SSH_SELFTEST
     bool "Run the SSH integration self-test at boot"
     default n

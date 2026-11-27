@@ -52,3 +52,8 @@ ssh_err_t ssh_client_test(const app_config_t *cfg, ssh_result_t *result,
 
 /* Erase the stored host key (factory reset also does this). */
 void ssh_client_forget_hostkey(void);
+
+/* Handles used by the interactive session layer (P7). */
+void *ssh_client_session_handle(void);
+int ssh_client_socket_handle(void);
+void ssh_client_set_nonblocking(bool enable);

@@ -16,6 +16,7 @@ set(srcs
     "vt100_charset.c"
     "ssh_util.c"
     "ssh_client.c"
+    "ssh_session.c"
 )
 
 # The test files pull in NVS and FreeRTOS, so only build them when the matching

@@ -65,6 +65,23 @@ void ssh_client_forget_hostkey(void)
     ESP_LOGI(TAG, "stored host key erased");
 }
 
+void *ssh_client_session_handle(void)
+{
+    return s_session;
+}
+
+int ssh_client_socket_handle(void)
+{
+    return s_sock;
+}
+
+void ssh_client_set_nonblocking(bool enable)
+{
+    if (s_session != NULL) {
+        libssh2_session_set_blocking(s_session, enable ? 0 : 1);
+    }
+}
+
 /* -------------------------------------------------------------------------- */
 /* Helpers                                                                    */
 /* -------------------------------------------------------------------------- */

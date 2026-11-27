@@ -1,0 +1,16 @@
+# Interactive session profile (P7).
+#
+# Build with:
+#   idf.py -B build-session -DSDKCONFIG=build-session/sdkconfig \
+#           -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.session" build
+#   idf.py -B build-session -p COM6 flash
+#
+# On boot the firmware connects to the saved SSH server and bridges the terminal
+# UART (UART1 -> MAX3232) to a vt100 PTY shell. Reconnects with 5/10/30/60 s
+# backoff when the link drops.
+
+CONFIG_ESPSERIALSSH_UART_SELFTEST=n
+CONFIG_ESPSERIALSSH_UART_SOAK=n
+CONFIG_ESPSERIALSSH_UART_MENU=n
+CONFIG_ESPSERIALSSH_SESSION=y
+CONFIG_ESPSERIALSSH_WIFI=y

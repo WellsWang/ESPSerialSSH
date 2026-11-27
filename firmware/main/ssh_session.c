@@ -1,0 +1,322 @@
+#include "ssh_session.h"
+
+#include <string.h>
+
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "libssh2.h"
+#include "ssh_client.h"
+#include "terminal_uart.h"
+#include "vt100.h"
+#include "wifi_manager.h"
+#include "wifi_util.h"
+
+#define TAG "session"
+
+#define TX_BUFFER_SIZE 1024
+
+typedef struct {
+    LIBSSH2_CHANNEL *channel;
+    vt100_t vt;
+
+    uint8_t tx[TX_BUFFER_SIZE];
+    size_t tx_len;
+    uint32_t tx_dropped;
+
+    uint32_t rx_bytes;
+    uint32_t tx_bytes;
+
+    int64_t last_keepalive_us;
+    bool keepalive_configured;
+} ssh_session_t;
+
+static ssh_session_t s_sess;
+
+static void uart_sink(void *ctx, const char *data, size_t len)
+{
+    (void)ctx;
+    terminal_uart_write((const uint8_t *)data, len, pdMS_TO_TICKS(200));
+}
+
+static vt100_newline_t map_newline(int mode)
+{
+    switch (mode) {
+    case 0: /* raw */
+        return VT100_NEWLINE_RAW;
+    case 1: /* lf_to_crlf */
+        return VT100_NEWLINE_LF_TO_CRLF;
+    default:
+        return VT100_NEWLINE_AUTO;
+    }
+}
+
+static vt100_backspace_t map_backspace(int mode)
+{
+    switch (mode) {
+    case 1: /* del_to_bs */
+        return VT100_BS_DEL_TO_BS;
+    case 2: /* bs_to_del */
+        return VT100_BS_BS_TO_DEL;
+    default:
+        return VT100_BS_RAW;
+    }
+}
+
+static vt100_utf8_t map_utf8(int mode)
+{
+    switch (mode) {
+    case 1: /* drop */
+        return VT100_UTF8_DROP;
+    case 2: /* raw */
+        return VT100_UTF8_RAW;
+    default:
+        return VT100_UTF8_REPLACE;
+    }
+}
+
+ssh_err_t ssh_session_open(const app_config_t *cfg, ssh_result_t *result)
+{
+    memset(&s_sess, 0, sizeof(s_sess));
+
+    ssh_err_t err = ssh_client_open(cfg, result);
+    if (err != SSH_OK) {
+        return err;
+    }
+
+    LIBSSH2_SESSION *session = (LIBSSH2_SESSION *)ssh_client_session_handle();
+    if (session == NULL) {
+        return SSH_ERR_SESSION;
+    }
+
+    s_sess.channel = libssh2_channel_open_session(session);
+    if (s_sess.channel == NULL) {
+        ESP_LOGE(TAG, "channel open failed");
+        ssh_client_close();
+        return SSH_ERR_CHANNEL;
+    }
+
+    int cols = cfg->serial.columns > 0 ? (int)cfg->serial.columns : 80;
+    int rows = cfg->serial.rows > 0 ? (int)cfg->serial.rows : 24;
+    const char *term = "vt100";
+
+    if (libssh2_channel_request_pty_ex(s_sess.channel, term, (unsigned)strlen(term),
+                                       NULL, 0, cols, rows, 0, 0) != 0) {
+        ESP_LOGE(TAG, "PTY request failed");
+        libssh2_channel_free(s_sess.channel);
+        s_sess.channel = NULL;
+        ssh_client_close();
+        return SSH_ERR_CHANNEL;
+    }
+
+    /* Drop anything typed before the shell existed (port glitches, stray keys). */
+    terminal_uart_flush();
+
+    if (libssh2_channel_shell(s_sess.channel) != 0) {
+        ESP_LOGE(TAG, "shell request failed");
+        libssh2_channel_free(s_sess.channel);
+        s_sess.channel = NULL;
+        ssh_client_close();
+        return SSH_ERR_CHANNEL;
+    }
+
+    vt100_config_t vcfg;
+    vt100_default_config(&vcfg);
+    vcfg.newline = map_newline((int)cfg->serial.newline_mode);
+    vcfg.backspace = map_backspace((int)cfg->serial.backspace_mode);
+    vcfg.utf8 = map_utf8((int)cfg->serial.utf8_fallback);
+    vcfg.seven_bit = true;
+    vt100_init(&s_sess.vt, &vcfg, uart_sink, NULL);
+
+    s_sess.last_keepalive_us = esp_timer_get_time();
+    s_sess.keepalive_configured = cfg->ssh.keepalive_sec > 0;
+
+    ssh_client_set_nonblocking(true);
+
+    ESP_LOGI(TAG, "shell open: TERM=%s %dx%d", term, cols, rows);
+    return SSH_OK;
+}
+
+int ssh_session_poll(void)
+{
+    LIBSSH2_SESSION *session = (LIBSSH2_SESSION *)ssh_client_session_handle();
+    if (session == NULL || s_sess.channel == NULL) {
+        return -1;
+    }
+
+    int moved = 0;
+
+    /* Server -> terminal, through the VT100 adapter. */
+    for (;;) {
+        char buffer[256];
+        ssize_t n = libssh2_channel_read(s_sess.channel, buffer, sizeof(buffer));
+        if (n > 0) {
+            vt100_feed(&s_sess.vt, buffer, (size_t)n);
+            s_sess.rx_bytes += (uint32_t)n;
+            moved += (int)n;
+            continue;
+        }
+        if (n == LIBSSH2_ERROR_EAGAIN) {
+            break;
+        }
+        if (n < 0) {
+            ESP_LOGW(TAG, "channel read error %d", (int)n);
+            return -2;
+        }
+        break;
+    }
+
+    /* Terminal -> server. */
+    uint8_t input[128];
+    size_t got = terminal_uart_read(input, sizeof(input), 0);
+    if (got > 0) {
+        size_t space = sizeof(s_sess.tx) - s_sess.tx_len;
+        size_t copy = got < space ? got : space;
+        memcpy(s_sess.tx + s_sess.tx_len, input, copy);
+        s_sess.tx_len += copy;
+        if (copy < got) {
+            s_sess.tx_dropped += (uint32_t)(got - copy);
+        }
+    }
+
+    while (s_sess.tx_len > 0) {
+        ssize_t n = libssh2_channel_write(s_sess.channel,
+                                          (const char *)s_sess.tx, s_sess.tx_len);
+        if (n > 0) {
+            memmove(s_sess.tx, s_sess.tx + n, s_sess.tx_len - (size_t)n);
+            s_sess.tx_len -= (size_t)n;
+            s_sess.tx_bytes += (uint32_t)n;
+            moved += (int)n;
+            continue;
+        }
+        if (n == LIBSSH2_ERROR_EAGAIN) {
+            break;
+        }
+        if (n < 0) {
+            ESP_LOGW(TAG, "channel write error %d", (int)n);
+            return -3;
+        }
+        break;
+    }
+
+    if (s_sess.keepalive_configured) {
+        int seconds_to_next = 0;
+        if (libssh2_keepalive_send(session, &seconds_to_next) < 0) {
+            ESP_LOGW(TAG, "keepalive failed");
+            return -3;
+        }
+    }
+
+    if (libssh2_channel_eof(s_sess.channel)) {
+        return -4;
+    }
+
+    return moved;
+}
+
+void ssh_session_close(void)
+{
+    if (s_sess.channel != NULL) {
+        libssh2_channel_close(s_sess.channel);
+        libssh2_channel_free(s_sess.channel);
+        s_sess.channel = NULL;
+    }
+    vt100_flush(&s_sess.vt);
+    ssh_client_close();
+
+    if (s_sess.tx_dropped > 0) {
+        ESP_LOGW(TAG, "%u input byte(s) dropped (buffer full)",
+                 (unsigned)s_sess.tx_dropped);
+    }
+    ESP_LOGI(TAG, "session closed: %u byte(s) from SSH, %u to SSH",
+             (unsigned)s_sess.rx_bytes, (unsigned)s_sess.tx_bytes);
+}
+
+bool ssh_session_is_open(void)
+{
+    return s_sess.channel != NULL;
+}
+
+void ssh_session_get_counters(uint32_t *rx_from_ssh, uint32_t *tx_to_ssh)
+{
+    if (rx_from_ssh != NULL) {
+        *rx_from_ssh = s_sess.rx_bytes;
+    }
+    if (tx_to_ssh != NULL) {
+        *tx_to_ssh = s_sess.tx_bytes;
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Background task                                                            */
+/* -------------------------------------------------------------------------- */
+
+static void session_task(void *arg)
+{
+    const app_config_t *cfg = (const app_config_t *)arg;
+    int attempt = 0;
+
+    /* Wait for Wi-Fi instead of burning the first connect attempt. */
+    wifi_status_t wifi;
+    memset(&wifi, 0, sizeof(wifi));
+    for (int i = 0; i < 120; i++) {
+        wifi_manager_get_status(&wifi);
+        if (wifi.state == WIFI_STATE_CONNECTED) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+    if (wifi.state == WIFI_STATE_CONNECTED) {
+        ESP_LOGI(TAG, "Wi-Fi ready (ip %s), opening the shell", wifi.ip);
+    } else {
+        ESP_LOGW(TAG, "Wi-Fi not connected yet, trying anyway");
+    }
+
+    for (;;) {
+        ssh_result_t result;
+        ssh_err_t err = ssh_session_open(cfg, &result);
+        if (err != SSH_OK) {
+            attempt++;
+            uint32_t delay_s = wifi_backoff_delay(attempt);
+            ESP_LOGE(TAG, "connect failed: %s", result.message[0]
+                                                    ? result.message
+                                                    : ssh_err_text(err));
+            ESP_LOGW(TAG, "retrying in %u s", (unsigned)delay_s);
+            vTaskDelay(pdMS_TO_TICKS(delay_s * 1000));
+            continue;
+        }
+
+        attempt = 0;
+        int64_t started = esp_timer_get_time();
+        int reason = 0;
+
+        while (true) {
+            reason = ssh_session_poll();
+            if (reason < 0) {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+
+        int64_t elapsed_s = (esp_timer_get_time() - started) / 1000000;
+        ESP_LOGW(TAG, "session ended (%d) after %lld s", reason,
+                 (long long)elapsed_s);
+        ssh_session_close();
+
+        /* Sending a newline lets the terminal see the shell end cleanly. */
+        static const char goodbye[] = "\r\n[disconnected]\r\n";
+        terminal_uart_write((const uint8_t *)goodbye, sizeof(goodbye) - 1,
+                            pdMS_TO_TICKS(200));
+
+        vTaskDelay(pdMS_TO_TICKS(2000));
+    }
+}
+
+void ssh_session_start(const app_config_t *cfg)
+{
+    if (xTaskCreate(session_task, "ssh_session", 8192, (void *)cfg, 5, NULL) !=
+        pdPASS) {
+        ESP_LOGE(TAG, "cannot start the session task");
+    }
+}
