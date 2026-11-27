@@ -136,8 +136,27 @@ Button and status LED (2026-11-27):
   blink; short press flashes green, long press flashes red, hold-at-boot shows
   solid yellow.
 
-Still pending hardware: MAX3232 / RS-232 levels (P1-T12/T13/T14) and the
-"unplug the terminal while streaming" case (P1-T15).
+RS-232 through the MAX3232, verified 2026-11-27 with an FTDI FT232 USB-RS232
+adapter on the PC side (COM3) and the firmware in echo mode
+(`sdkconfig.echo`, `CONFIG_ESPSERIALSSH_UART_SELFTEST=n`):
+
+```powershell
+idf.py -B build-echo -DSDKCONFIG=build-echo/sdkconfig `
+        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.echo' build
+idf.py -B build-echo -p COM6 flash
+python tools\rs232_echo_test.py --port COM3 --baud 9600
+python tools\rs232_echo_test.py --port COM3 --baud 9600 --duration 30
+```
+
+```text
+9600 8N1 echo: 2048 B sent, 2048 B received, mismatches 0
+9600 8N1 30 s: 29440 B sent (965 B/s), 28733 B received (942 B/s), mismatches 0
+device stats:  rx=23520 tx=23520 rx_ovf=0 tx_drop=0 frame=0 parity=0 break=0 fifo=0
+```
+
+Still pending hardware: a 15 m RS-232 cable (P1-T14), whether the Liberty
+Freedom 100 needs DSR/DCD (P1-T13), and the "unplug the terminal while
+streaming" case (P1-T15).
 
 Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
 

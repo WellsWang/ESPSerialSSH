@@ -193,6 +193,47 @@ GND ─────────────────────────�
    - 检查 DSR/DCD 是否需要按 §6 处理；
    - 用示波器/逻辑分析仪看 GPIO17 是否有波形。
 
+### 9.1 用 USB-RS232 适配器验证（已实测通过）
+
+在接真实终端之前，可以用一根 USB-RS232 线（FTDI FT232、CH340 等均可）代替终端，
+把整条链路完整验证一遍。
+
+**固件：回显模式**
+
+```powershell
+idf.py -B build-echo -DSDKCONFIG=build-echo/sdkconfig `
+        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.echo' build
+idf.py -B build-echo -p COM6 flash
+```
+
+启动日志应出现：
+
+```text
+I (789) terminal_uart: UART1 ready: 9600 8N1, TX=GPIO17 RX=GPIO18
+I (2196) espserialssh: echo mode: UART1 bytes are sent back
+```
+
+**PC 侧测试**
+
+```powershell
+python tools\rs232_echo_test.py --port COM3 --baud 9600
+python tools\rs232_echo_test.py --port COM3 --baud 9600 --duration 30
+```
+
+第一条做 4 轮 × 512 字节的逐字节比对；第二条持续 30 秒连续收发，用于观察吞吐与缓冲溢出。
+
+**2026-11-27 实测结果（FTDI FT232，COM3，短适配器线）：**
+
+```text
+9600 8N1 回显: sent 2048 B, received 2048 B, mismatches 0
+9600 8N1 30 s: sent 29440 B (965 B/s), received 28733 B (942 B/s), mismatches 0
+设备统计:      rx=23520 tx=23520 rx_ovf=0 tx_drop=0 frame=0 parity=0 break=0 fifo=0
+```
+
+> 该测试同时验证了 T1/R1 两个通道、DB25 引脚 2/3 的交叉方向以及电荷泵电平——
+> FTDI 接收器需要 ≥ ±3 V 才能正确解码，能零误码接收就说明 T1OUT 电平合格。
+> 恢复常规固件（自检模式）只需 `idf.py -p COM6 flash`。
+
 ---
 
 ## 10. 安全警告
@@ -210,3 +251,4 @@ GND ─────────────────────────�
 | 版本 | 日期 | 说明 |
 |---|---|---|
 | v1.0 | 2026-11-27 | 首版：MAX3232 引脚级接线、电荷泵电容、DB25 线序确认方法、DSR/DCD 处理与上电自检 |
+| v1.1 | 2026-11-27 | 新增 §9.1：用 USB-RS232 适配器做回显验证的步骤与实测结果（9600 零误码、30 s 连续流） |

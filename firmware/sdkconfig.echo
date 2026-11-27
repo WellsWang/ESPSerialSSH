@@ -1,0 +1,12 @@
+# Echo profile: used to verify the RS-232 path through MAX3232.
+#
+# Build with:
+#   idf.py -B build-echo -DSDKCONFIG=build-echo/sdkconfig \
+#           -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.echo" build
+#
+# In echo mode the firmware echoes every byte received on UART1 back to the
+# sender, so a PC connected to the RS-232 side (USB-RS232 adapter) can verify
+# both directions without any loopback jumper.
+
+CONFIG_ESPSERIALSSH_UART_SELFTEST=n
+CONFIG_ESPSERIALSSH_UART_SOAK=n
