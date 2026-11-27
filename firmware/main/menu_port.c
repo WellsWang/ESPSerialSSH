@@ -19,6 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "terminal_uart.h"
+#include "logbuf.h"
 #include "ssh_client.h"
 #include "ssh_session.h"
 #include "wifi_manager.h"
@@ -132,6 +133,19 @@ static bool reboot_cb(void *ctx)
     return true;
 }
 
+static bool forget_hostkey_cb(void *ctx)
+{
+    (void)ctx;
+    ssh_client_forget_hostkey();
+    return true;
+}
+
+static void log_clear_cb(void *ctx)
+{
+    (void)ctx;
+    logbuf_clear();
+}
+
 static bool ssh_test_cb(const app_config_t *cfg, char *status, size_t cap,
                         void *ctx)
 {
@@ -189,6 +203,25 @@ static void fill_diagnostics(menu_t *menu)
              ssh_session_state_name(ssh_session_state()));
     ssh_session_get_counters(&menu->ssh.rx_bytes, &menu->ssh.tx_bytes);
 
+    char fingerprint[96];
+    if (ssh_client_stored_fingerprint(fingerprint, sizeof(fingerprint))) {
+        snprintf(menu->hostkey, sizeof(menu->hostkey), "%s", fingerprint);
+    } else {
+        menu->hostkey[0] = '\0';
+    }
+
+    terminal_uart_stats_t uart;
+    terminal_uart_get_stats(&uart);
+    menu->uart_overflow = uart.rx_overflow;
+    menu->uart_frame = uart.frame_errors;
+    menu->uart_parity = uart.parity_errors;
+
+    vt100_stats_t vt;
+    memset(&vt, 0, sizeof(vt));
+    ssh_session_get_vt100_stats(&vt);
+    menu->vt_utf8 = vt.invalid_utf8;
+    menu->vt_sequences = vt.dropped_sequences + vt.sequence_overflow;
+
     wifi_status_t wifi;
     wifi_manager_get_status(&wifi);
     snprintf(menu->wifi.state, sizeof(menu->wifi.state), "%s",
@@ -200,9 +233,33 @@ static void fill_diagnostics(menu_t *menu)
     snprintf(menu->wifi.error, sizeof(menu->wifi.error), "%s", wifi.last_error);
 }
 
+static void fill_logs(menu_t *menu)
+{
+    int total = logbuf_count();
+    int max_offset = total > MENU_LOG_LINES ? total - MENU_LOG_LINES : 0;
+    if (menu->log_offset > max_offset) {
+        menu->log_offset = max_offset;
+    }
+    if (menu->log_offset < 0) {
+        menu->log_offset = 0;
+    }
+
+    menu->log_count = 0;
+    for (int i = 0; i < MENU_LOG_LINES; i++) {
+        if (!logbuf_get(menu->log_offset + i, menu->log_lines[i],
+                        MENU_LOG_WIDTH)) {
+            break;
+        }
+        menu->log_count++;
+    }
+}
+
 static void draw(bool force_full)
 {
     fill_diagnostics(&s_menu);
+    if (s_menu.state == MENU_STATE_LOGS) {
+        fill_logs(&s_menu);
+    }
     menu_render(&s_menu, &s_next);
 
     size_t written = 0;
@@ -281,6 +338,8 @@ static void run_menu_session(bool factory_reset)
     s_menu.reset_cb = reset_cb;
     s_menu.reboot_cb = reboot_cb;
     s_menu.ssh_test_cb = ssh_test_cb;
+    s_menu.forget_hostkey_cb = forget_hostkey_cb;
+    s_menu.log_clear_cb = log_clear_cb;
     fill_diagnostics(&s_menu);
 
     if (factory_reset) {
@@ -315,6 +374,13 @@ static void run_menu_session(bool factory_reset)
             draw(false);
         }
         poll_scan();
+        if (s_menu.state == MENU_STATE_LOGS) {
+            static int ticks;
+            if (++ticks >= 10) {
+                ticks = 0;
+                draw(false); /* keep the log page live */
+            }
+        }
         if (menu_tick(&s_menu, now_ms())) {
             draw(false);
         }
@@ -330,6 +396,8 @@ static void run_menu_session(bool factory_reset)
     bool wifi_changed = memcmp(&s_live_config->wifi, &s_menu.saved.wifi,
                                sizeof(cfg_wifi_t)) != 0;
     *s_live_config = s_menu.saved;
+
+    log_set_level((int)s_live_config->system.log_level);
 
     if (wifi_changed) {
         ESP_LOGI(TAG, "Wi-Fi settings changed, applying them");

@@ -17,6 +17,7 @@ set(srcs
     "ssh_util.c"
     "ssh_client.c"
     "ssh_session.c"
+    "logbuf.c"
 )
 
 # The test files pull in NVS and FreeRTOS, so only build them when the matching

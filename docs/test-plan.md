@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 项目名称 | ESPSerialSSH |
-| 文档版本 | v1.15 |
+| 文档版本 | v1.16 |
 | 文档日期 | 2026-11-04 |
 | 文档状态 | 基线已确认 |
 | 文档类型 | 测试计划（分阶段验证） |
@@ -980,7 +980,38 @@ I (9468)  session: shell open: TERM=vt100 80x24          <- 菜单打开期间�
 | P9-T10 | C | P2 | 确认本期不启用 NVS/Flash 加密 | 文档说明物理访问风险；配置可正常读写 |
 | P9-T11 | H | P1 | 重启后查看 reset reason | 与实际原因一致 |
 
-**退出：** 诊断可读、安全默认满足、救援/看门狗/配置损坏恢复可用。
+**执行记录（2026-11-28）：**
+
+| 用例 | 结果 | 实测值 / 说明 |
+|---|---|---|
+| P9-T01 | 通过 | 诊断页 15 项：固件、uptime、heap、PSRAM、Wi-Fi 状态/IP/RSSI/重连、SSH 会话与收发、UART 错误、VT100 过滤、UART 字节/溢出、配置槽 |
+| P9-T02 | 通过 | UART `rx_ovf/frame/parity`、VT100 `utf8 replaced/seq dropped`、SSH `rx/tx`、Wi-Fi `reconnects` 各有独立行（单元测试断言渲染内容） |
+| P9-T03 | 通过 | 32 行环形日志（`logbuf`，经 `esp_log_set_vprintf` 挂钩）；主菜单 `6) Logs`：上/下滚动、C 清空、每秒刷新 |
+| P9-T04 | 通过 | 审计全部日志调用：只出现 “password” 字样，从不打印密码值；`config_describe` 固定 8 个星号（P2-T07） |
+| P9-T05 | 通过 | SSH 页显示已存指纹 `SHA256:...`，可 `Forget host key` 单独清除（单元测试覆盖渲染与动作） |
+| P9-T06 | 通过 | 恢复出厂清除两个配置槽与 `hostkeys` 命名空间（P2-T06）；菜单另有单独的 Forget 动作 |
+| P9-T07 | 通过 | 上电按住：依次以 9600/19200/38400/57600/115200 各打印一帧（含当前配置值），随后进入菜单 |
+| P9-T08 | 通过 | WDT 10 s + panic：注入忙循环 → `task_wdt: Aborting` → 自动重启；第二轮读取复位原因后自判 PASS |
+| P9-T09 | 通过 | 双槽 + CRC 损坏回退（P2-T04/T05），启动日志 `no valid slot found, falling back to defaults` |
+| P9-T10 | 通过（文档） | 未启用 Flash/NVS 加密，物理访问风险已在 README 与需求文档说明 |
+| P9-T11 | 通过 | 启动打印 `reset reason: power-on` / `reset reason: task watchdog` |
+
+```text
+I (893) logbuf: log ring ready (32 lines)
+I (922) espserialssh: reset reason: power-on
+W (2339) espserialssh: WDT self-test: starving the idle task now
+E (12641) task_wdt: Task watchdog got triggered ... Aborting.
+-- reboot --
+I (895) espserialssh: reset reason: task watchdog
+I (2344) espserialssh: WDT self-test: previous boot was a task watchdog reset: PASS
+```
+
+> 说明：
+> - 菜单单元测试增至 113 项（新增 P9 诊断/计数器/日志页断言），全部通过。
+> - 日志页内容来自真实日志流；C 清空后从新日志继续累积。
+> - 看门狗测试自终止：复位原因已是 `task watchdog` 时不再注入忙循环。
+
+**退出：** 诊断可读、安全默认满足、救援/看门狗/配置损坏恢复可用、无敏感信息泄露。
 
 ---
 
@@ -1213,3 +1244,4 @@ ESP-IDF 版本：
 | v1.13 | 2026-11-27 | 回填 P6 执行记录：对真实 OpenSSH 服务器完成握手/TOFU/认证/uptime，错误密码、DNS、超时、指纹变更均正确阻断，50 次循环通过 |
 | v1.14 | 2026-11-27 | 回填 P7 执行记录：vt100 PTY 登录、命令执行、Ctrl+C、20 KB 流式输出 956 B/s、断线重连；记录 Wi-Fi 等待与 UART 缓冲清理两处修复 |
 | v1.15 | 2026-11-27 | 回填 P8 执行记录：短按挂起/恢复会话、长按复位确认、开机按住进菜单、LED 五态、认证失败不重试 |
+| v1.16 | 2026-11-28 | 回填 P9 执行记录：日志页、诊断计数器、指纹页、救援扫描、看门狗复位与 reset reason |

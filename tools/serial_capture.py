@@ -56,8 +56,9 @@ def main() -> int:
                 text = data.decode("utf-8", errors="replace")
                 out.write(text)
                 out.flush()
-                sys.stdout.write(text)
-                sys.stdout.flush()
+                # Raw bytes: avoids console encoding errors on UTF-8/crash dumps.
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
 
     print(f"\n[capture] {total} bytes written to {args.output}", file=sys.stderr)
     return 0

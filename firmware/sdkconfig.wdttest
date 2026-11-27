@@ -1,0 +1,14 @@
+# Watchdog self-test profile (P9-T08 / P9-T11).
+#
+# Build with:
+#   idf.py -B build-wdttest -DSDKCONFIG=build-wdttest/sdkconfig \
+#           -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wdttest" build
+#   idf.py -B build-wdttest -p COM6 flash
+#
+# First boot: spins with a starved idle task -> task watchdog panic + reboot.
+# Second boot: logs "previous boot was a task watchdog reset" and continues.
+
+CONFIG_ESPSERIALSSH_UART_SELFTEST=n
+CONFIG_ESPSERIALSSH_UART_SOAK=n
+CONFIG_ESPSERIALSSH_UART_MENU=n
+CONFIG_ESPSERIALSSH_WDT_SELFTEST=y

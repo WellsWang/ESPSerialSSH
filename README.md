@@ -471,6 +471,25 @@ board_button: long press detected
 menu_port: menu opened (factory_reset=1, session=ready)
 ```
 
+## Diagnostics and recovery (P9)
+
+- Main menu `6) Logs`: the last 32 log lines kept in RAM (`main/logbuf.c`,
+  hooked into `esp_log_set_vprintf`). Up/Down scrolls, `C` clears.
+- Diagnostics page: firmware, uptime, heap, PSRAM, Wi-Fi state/IP/RSSI/
+  reconnects, SSH session + rx/tx, UART1 errors (overflow/frame/parity), VT100
+  filter counters (UTF-8 replacements, dropped sequences), config slot.
+- SSH page shows the stored host-key fingerprint and can forget it.
+- Boot logs the reset reason (`power-on`, `task watchdog`, `panic`, ...).
+- Task watchdog: 10 s, panics and reboots on a hung task.
+- Rescue sweep: holding the button at boot prints a banner at 9600, 19200,
+  38400, 57600 and 115200, each naming the configured rate, then opens the menu.
+
+`system.log_level` (error/warn/info/debug) is applied at boot and after saving.
+
+No flash/NVS encryption is enabled in this release: anyone with physical access
+to the board can read the stored Wi-Fi and SSH passwords from NVS. Treat the
+device as a trusted-location appliance.
+
 ## Documents
 
 - `docs/requirements.md` - requirements baseline

@@ -88,6 +88,8 @@ typedef enum {
     MENU_ACTION_REBOOT,
     MENU_ACTION_SCAN,
     MENU_ACTION_SSH_TEST,
+    MENU_ACTION_LOGS,
+    MENU_ACTION_FORGET_HOSTKEY,
 } menu_action_t;
 
 /* Read-only diagnostics fields, selected by `offset` on MENU_ITEM_INFO. */
@@ -105,6 +107,9 @@ typedef enum {
     MENU_INFO_WIFI_RSSI,
     MENU_INFO_RECONNECTS,
     MENU_INFO_SSH,
+    MENU_INFO_HOSTKEY,
+    MENU_INFO_UART_ERRORS,
+    MENU_INFO_VT100,
 } menu_info_t;
 
 typedef struct {
@@ -136,7 +141,11 @@ typedef enum {
     MENU_STATE_EDIT,
     MENU_STATE_CONFIRM,
     MENU_STATE_SCAN,
+    MENU_STATE_LOGS,
 } menu_state_t;
+
+#define MENU_LOG_LINES 18
+#define MENU_LOG_WIDTH 72
 
 typedef struct {
     wifi_scan_entry_t entries[MENU_SCAN_MAX];
@@ -197,11 +206,24 @@ typedef struct {
     menu_scan_t scan;
     bool scan_request;   /* set when the menu wants a scan to start */
 
+    char hostkey[96];
+    uint32_t uart_overflow;
+    uint32_t uart_frame;
+    uint32_t uart_parity;
+    uint32_t vt_utf8;
+    uint32_t vt_sequences;
+
+    char log_lines[MENU_LOG_LINES][MENU_LOG_WIDTH];
+    int log_count;
+    int log_offset; /* 0 = newest line at the top */
+
     bool (*save_cb)(const app_config_t *cfg, void *ctx);
     bool (*reset_cb)(void *ctx);
     bool (*reboot_cb)(void *ctx);
     bool (*ssh_test_cb)(const app_config_t *cfg, char *status, size_t cap,
                         void *ctx);
+    bool (*forget_hostkey_cb)(void *ctx);
+    void (*log_clear_cb)(void *ctx);
     void *cb_ctx;
 } menu_t;
 

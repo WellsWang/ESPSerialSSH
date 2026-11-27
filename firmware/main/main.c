@@ -15,6 +15,7 @@
 #include "board_led.h"
 #include "config.h"
 #include "config_store.h"
+#include "logbuf.h"
 #include "menu.h"
 #include "ssh_client.h"
 #include "ssh_selftest.h"
@@ -40,6 +41,23 @@
 #include "uart_soak.h"
 
 static const char *TAG = "espserialssh";
+
+static const char *reset_reason_text(esp_reset_reason_t reason)
+{
+    switch (reason) {
+    case ESP_RST_POWERON:   return "power-on";
+    case ESP_RST_EXT:       return "external pin";
+    case ESP_RST_SW:        return "software restart";
+    case ESP_RST_PANIC:     return "panic";
+    case ESP_RST_INT_WDT:   return "interrupt watchdog";
+    case ESP_RST_TASK_WDT:  return "task watchdog";
+    case ESP_RST_WDT:       return "other watchdog";
+    case ESP_RST_DEEPSLEEP: return "deep sleep wake";
+    case ESP_RST_BROWNOUT:  return "brownout";
+    case ESP_RST_SDIO:      return "sdio";
+    default:                return "unknown";
+    }
+}
 
 static terminal_uart_config_t uart_config_from(const app_config_t *cfg)
 {
@@ -253,13 +271,43 @@ static void wifi_soak_task(void *arg)
 }
 #endif
 
+static void rescue_sweep(const terminal_uart_config_t *base)
+{
+    static const int rates[] = { 9600, 19200, 38400, 57600, 115200 };
+
+    for (int i = 0; i < (int)(sizeof(rates) / sizeof(rates[0])); i++) {
+        terminal_uart_config_t sweep = *base;
+        sweep.baud = rates[i];
+        if (terminal_uart_set_config(&sweep) == ESP_OK) {
+            char message[160];
+            int len = snprintf(message, sizeof(message),
+                               "\r\n*** ESPSerialSSH rescue mode ***\r\n"
+                               "This frame is %d 8N1.\r\n"
+                               "Configured terminal rate: %d.\r\n"
+                               "Set your terminal to %d, then press the button "
+                               "for the menu.\r\n",
+                               rates[i], base->baud, base->baud);
+            terminal_uart_write((const uint8_t *)message, (size_t)len,
+                                pdMS_TO_TICKS(500));
+        }
+        vTaskDelay(pdMS_TO_TICKS(1200));
+    }
+
+    terminal_uart_set_config(base);
+    ESP_LOGW(TAG, "rescue sweep finished, back to %d 8N1", base->baud);
+}
+
 void app_main(void)
 {
+    logbuf_init();
     log_board_info();
+    ESP_LOGI(TAG, "reset reason: %s",
+             reset_reason_text(esp_reset_reason()));
 
     static app_config_t cfg; /* the menu task keeps a pointer to it */
     bool configured = false;
     load_configuration(&cfg, &configured);
+    log_set_level((int)cfg.system.log_level);
 
     terminal_uart_config_t config = uart_config_from(&cfg);
 
@@ -276,14 +324,26 @@ void app_main(void)
                                       button_callback, NULL));
 
     if (board_button_is_held(CONFIG_ESPSERIALSSH_BUTTON_GPIO, 2000)) {
-        ESP_LOGW(TAG, "button held at boot: opening the menu");
+        ESP_LOGW(TAG, "button held at boot: rescue sweep + menu");
         board_led_set_state(BOARD_LED_MENU);
+        rescue_sweep(&config);
 #if CONFIG_ESPSERIALSSH_UART_MENU || CONFIG_ESPSERIALSSH_APP
         menu_request_open();
 #endif
-        vTaskDelay(pdMS_TO_TICKS(2000));
+        vTaskDelay(pdMS_TO_TICKS(500));
         board_led_set_state(BOARD_LED_CONNECTING);
     }
+
+#if CONFIG_ESPSERIALSSH_WDT_SELFTEST
+    if (esp_reset_reason() != ESP_RST_TASK_WDT) {
+        ESP_LOGW(TAG, "WDT self-test: starving the idle task now");
+        vTaskDelay(pdMS_TO_TICKS(300));
+        while (true) {
+            /* Busy loop with no yield: the task watchdog must reboot us. */
+        }
+    }
+    ESP_LOGI(TAG, "WDT self-test: previous boot was a task watchdog reset: PASS");
+#endif
 
 #if CONFIG_ESPSERIALSSH_WIFI
     esp_err_t wifi_err = wifi_manager_init();

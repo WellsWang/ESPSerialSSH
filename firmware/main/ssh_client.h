@@ -57,3 +57,6 @@ void ssh_client_forget_hostkey(void);
 void *ssh_client_session_handle(void);
 int ssh_client_socket_handle(void);
 void ssh_client_set_nonblocking(bool enable);
+
+/* Fingerprint of the stored host key, or "" when nothing is stored. */
+bool ssh_client_stored_fingerprint(char *out, size_t cap);

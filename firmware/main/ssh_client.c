@@ -82,6 +82,31 @@ void ssh_client_set_nonblocking(bool enable)
     }
 }
 
+bool ssh_client_stored_fingerprint(char *out, size_t cap)
+{
+    if (out == NULL || cap == 0) {
+        return false;
+    }
+    out[0] = '\0';
+
+    char stored[SSH_HOSTKEY_MAX];
+    if (!hostkey_load(stored, sizeof(stored))) {
+        return false;
+    }
+
+    /* Format: host:port|type|fingerprint */
+    const char *first = strchr(stored, '|');
+    if (first == NULL) {
+        return false;
+    }
+    const char *second = strchr(first + 1, '|');
+    if (second == NULL) {
+        return false;
+    }
+    snprintf(out, cap, "%s", second + 1);
+    return out[0] != '\0';
+}
+
 /* -------------------------------------------------------------------------- */
 /* Helpers                                                                    */
 /* -------------------------------------------------------------------------- */

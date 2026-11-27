@@ -301,6 +301,13 @@ void ssh_session_get_counters(uint32_t *rx_from_ssh, uint32_t *tx_to_ssh)
     }
 }
 
+void ssh_session_get_vt100_stats(vt100_stats_t *out)
+{
+    if (out != NULL) {
+        vt100_get_stats(&s_sess.vt, out);
+    }
+}
+
 /* -------------------------------------------------------------------------- */
 /* Background task                                                            */
 /* -------------------------------------------------------------------------- */

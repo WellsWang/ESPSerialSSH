@@ -175,6 +175,13 @@ def tour(ser: serial.Serial, screen: Screen) -> None:
         send(ser, "ESC")
         read_quiet(ser, screen)
 
+    send(ser, "6")          # Logs
+    send(ser, "ENTER")
+    read_quiet(ser, screen)
+    show("Logs", screen)
+    send(ser, "ESC")
+    read_quiet(ser, screen)
+
 
 def save_name(ser: serial.Serial, screen: Screen, name: str) -> None:
     send(ser, "CTRL_L")

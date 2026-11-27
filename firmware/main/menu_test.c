@@ -309,7 +309,7 @@ static void test_save_and_discard(void)
     /* Save & exit -> confirm dialog -> Y */
     press(MENU_KEY_ESC, 1500);
     check(g_menu.page == -1, "back on the main menu");
-    press('7', 1600);
+    press('8', 1600);
     press(MENU_KEY_ENTER, 1700);
     check(g_menu.state == MENU_STATE_CONFIRM, "save asks for confirmation");
     check(screen_contains(&g_screen, "Save the configuration?"),
@@ -579,6 +579,69 @@ static void test_partial_refresh(void)
     end_group("P3-partial", before);
 }
 
+static void test_logs_and_counters(void)
+{
+    int before = s_failures;
+    begin_group("P9-T01/T03/T05 diagnostics, counters and log page");
+
+    start(1000);
+
+    /* Diagnostics: counters and the stored host key fingerprint. */
+    g_menu.uart_overflow = 1;
+    g_menu.uart_frame = 2;
+    g_menu.uart_parity = 3;
+    g_menu.vt_utf8 = 4;
+    g_menu.vt_sequences = 5;
+    snprintf(g_menu.hostkey, sizeof(g_menu.hostkey), "SHA256:TESTFINGERPRINT");
+
+    press('5', 1100);
+    press(MENU_KEY_ENTER, 1200);
+    check(screen_contains(&g_screen, "UART1 errors"), "UART error row present");
+    check(screen_contains(&g_screen, "ovf 1 frame 2 parity 3"),
+          "UART counters rendered");
+    check(screen_contains(&g_screen, "utf8 replaced 4"),
+          "VT100 counters rendered");
+    press(MENU_KEY_ESC, 1300);
+
+    press('2', 1400);
+    press(MENU_KEY_ENTER, 1500);
+    check(screen_contains(&g_screen, "SHA256:TESTFINGERPRINT"),
+          "host key fingerprint shown");
+    check(screen_contains(&g_screen, "Forget host key"),
+          "forget action present");
+    press(MENU_KEY_ESC, 1600);
+
+    /* Log page: 32-line ring content is rendered newest first. */
+    start(1000);
+    for (int i = 0; i < 5; i++) {
+        snprintf(g_menu.log_lines[i], MENU_LOG_WIDTH, "log line %d: event", i);
+    }
+    g_menu.log_count = 5;
+
+    press('6', 1100);
+    press(MENU_KEY_ENTER, 1200);
+    check(g_menu.state == MENU_STATE_LOGS, "Logs opens");
+    check(screen_contains(&g_screen, "Logs"), "log page title");
+    check(screen_contains(&g_screen, "log line 0: event"), "first line shown");
+
+    press(MENU_KEY_UP, 1300);
+    check(g_menu.log_offset == 1, "Up scrolls to older lines");
+    press(MENU_KEY_DOWN, 1400);
+    check(g_menu.log_offset == 0, "Down scrolls back");
+    press(MENU_KEY_ESC, 1500);
+    check(g_menu.state == MENU_STATE_MAIN, "Esc leaves the log page");
+
+    /* Empty ring must still render something sane. */
+    g_menu.log_count = 0;
+    press('6', 1600);
+    press(MENU_KEY_ENTER, 1700);
+    check(screen_contains(&g_screen, "No log lines yet"),
+          "empty log page has a hint");
+    press(MENU_KEY_ESC, 1800);
+
+    end_group("P9-T01/T03/T05", before);
+}
+
 int menu_test_run(void)
 {
     s_checks = 0;
@@ -596,6 +659,7 @@ int menu_test_run(void)
     test_wide_screen();
     test_toggles_and_enums();
     test_partial_refresh();
+    test_logs_and_counters();
 
     printf("[menu-test] %d checks, %d failure(s): %s\n", s_checks, s_failures,
            s_failures == 0 ? "ALL PASS" : "FAILED");

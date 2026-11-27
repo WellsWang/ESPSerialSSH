@@ -52,6 +52,14 @@ config ESPSERIALSSH_WIFI
       Initialise the Wi-Fi driver and connect to the configured SSID at boot.
       Disable for pure serial/loopback testing.
 
+config ESPSERIALSSH_WDT_SELFTEST
+    bool "Watchdog self-test: hang once and verify the reboot reason"
+    default n
+    help
+      On the first boot this spins with a starved idle task so the task
+      watchdog panics and reboots. The next boot logs the reset reason and
+      reports PASS, so the test is self-terminating.
+
 config ESPSERIALSSH_APP
     bool "Application mode: SSH shell with the menu on the button"
     default n

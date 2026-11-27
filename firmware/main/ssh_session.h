@@ -13,6 +13,7 @@
 #include "esp_err.h"
 #include "ssh_client.h"
 #include "ssh_util.h"
+#include "vt100.h"
 
 /* Connect, open a channel, request a vt100 PTY (cols x rows) and start a shell.
  * The session is switched to non-blocking afterwards. */
@@ -31,6 +32,10 @@ bool ssh_session_is_open(void);
 
 /* Session counters, for diagnostics. */
 void ssh_session_get_counters(uint32_t *rx_from_ssh, uint32_t *tx_to_ssh);
+
+/* VT100 adapter statistics of the current session (UTF-8 replacements,
+ * dropped sequences, ...). */
+void ssh_session_get_vt100_stats(vt100_stats_t *out);
 
 typedef enum {
     SESSION_STATE_IDLE = 0,   /* no configuration or not started */

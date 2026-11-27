@@ -199,6 +199,8 @@ static const menu_item_t ssh_items[] = {
     ITEM_UINT("Keepalive (s)", ssh.keepalive_sec, 2, 0, 300),
     ITEM_UINT("Timeout (s)", ssh.connect_timeout_sec, 2, 5, 60),
     ITEM_ENUM("Host key", ssh.host_key_policy, 1, hostkey_names, NULL, 3),
+    ITEM_INFO("Fingerprint", MENU_INFO_HOSTKEY),
+    ITEM_ACTION("Forget host key", MENU_ACTION_FORGET_HOSTKEY),
     ITEM_ACTION("Test connection", MENU_ACTION_SSH_TEST),
 };
 
@@ -233,6 +235,8 @@ static const menu_item_t diagnostics_items[] = {
     ITEM_INFO("Wi-Fi RSSI", MENU_INFO_WIFI_RSSI),
     ITEM_INFO("Wi-Fi reconnects", MENU_INFO_RECONNECTS),
     ITEM_INFO("SSH session", MENU_INFO_SSH),
+    ITEM_INFO("UART1 errors", MENU_INFO_UART_ERRORS),
+    ITEM_INFO("VT100 filter", MENU_INFO_VT100),
     ITEM_INFO("UART1 bytes", MENU_INFO_UART),
     ITEM_INFO("UART1 overflow", MENU_INFO_OVF),
     ITEM_INFO("Config slot", MENU_INFO_SLOT),
@@ -254,6 +258,7 @@ static const menu_item_t main_items[] = {
     ITEM_PAGE("Serial / Terminal", 2),
     ITEM_PAGE("System", 3),
     ITEM_PAGE("Diagnostics", 4),
+    ITEM_ACTION("Logs", MENU_ACTION_LOGS),
     ITEM_ACTION("Connect now", MENU_ACTION_CONNECT),
     ITEM_ACTION("Save & exit", MENU_ACTION_SAVE_EXIT),
     ITEM_ACTION("Discard & exit", MENU_ACTION_DISCARD_EXIT),
@@ -426,6 +431,18 @@ static void format_info(const menu_t *menu, int which, char *out, size_t cap)
     case MENU_INFO_SSH:
         snprintf(out, cap, "%s  rx %u / tx %u", menu->ssh.state,
                  (unsigned)menu->ssh.rx_bytes, (unsigned)menu->ssh.tx_bytes);
+        break;
+    case MENU_INFO_HOSTKEY:
+        snprintf(out, cap, "%s", menu->hostkey[0] ? menu->hostkey : "(not stored)");
+        break;
+    case MENU_INFO_UART_ERRORS:
+        snprintf(out, cap, "ovf %u frame %u parity %u",
+                 (unsigned)menu->uart_overflow, (unsigned)menu->uart_frame,
+                 (unsigned)menu->uart_parity);
+        break;
+    case MENU_INFO_VT100:
+        snprintf(out, cap, "utf8 replaced %u, seq dropped %u",
+                 (unsigned)menu->vt_utf8, (unsigned)menu->vt_sequences);
         break;
     default:
         out[0] = '\0';
@@ -682,6 +699,18 @@ static void render_scan_list(const menu_t *menu, menu_screen_t *screen)
     }
 }
 
+static void render_log_list(const menu_t *menu, menu_screen_t *screen)
+{
+    if (menu->log_count <= 0) {
+        menu_screen_puts(screen, 2, 2, "No log lines yet");
+        return;
+    }
+
+    for (int i = 0; i < menu->log_count && i < MENU_LOG_LINES; i++) {
+        menu_screen_puts(screen, 2 + i, 1, menu->log_lines[i]);
+    }
+}
+
 void menu_render(const menu_t *menu, menu_screen_t *screen)
 {
     char line[MENU_COLS_MAX + 1];
@@ -691,6 +720,8 @@ void menu_render(const menu_t *menu, menu_screen_t *screen)
     const char *title;
     if (menu->state == MENU_STATE_SCAN) {
         title = "Scan networks";
+    } else if (menu->state == MENU_STATE_LOGS) {
+        title = "Logs (newest first)";
     } else {
         title = menu->page < 0 ? "Main menu" : pages[menu->page].title;
     }
@@ -701,6 +732,8 @@ void menu_render(const menu_t *menu, menu_screen_t *screen)
     int colon_col = screen->cols >= 120 ? 34 : 26;
     if (menu->state == MENU_STATE_SCAN) {
         render_scan_list(menu, screen);
+    } else if (menu->state == MENU_STATE_LOGS) {
+        render_log_list(menu, screen);
     } else {
         int count = item_count(menu);
         for (int i = 0; i < count; i++) {
@@ -715,6 +748,9 @@ void menu_render(const menu_t *menu, menu_screen_t *screen)
     } else if (menu->state == MENU_STATE_SCAN) {
         menu_screen_puts(screen, MENU_ROWS - 2, 1,
                          "Enter = use this SSID   R = rescan   Esc = cancel");
+    } else if (menu->state == MENU_STATE_LOGS) {
+        menu_screen_puts(screen, MENU_ROWS - 2, 1,
+                         "Up = older   Down = newer   C = clear   Esc = back");
     } else {
         menu_screen_puts(screen, MENU_ROWS - 2, 1,
                          "Enter = select   Esc = back   Up/Down = move   Left/Right = change");
@@ -1104,6 +1140,20 @@ static bool activate_item(menu_t *menu, uint32_t now_ms)
                      status);
             return true;
         }
+        case MENU_ACTION_LOGS:
+            menu->state = MENU_STATE_LOGS;
+            menu->log_offset = 0;
+            clear_status(menu);
+            return true;
+        case MENU_ACTION_FORGET_HOSTKEY:
+            if (menu->forget_hostkey_cb != NULL &&
+                menu->forget_hostkey_cb(menu->cb_ctx)) {
+                snprintf(menu->hostkey, sizeof(menu->hostkey), "%s", "");
+                set_status(menu, "Stored host key erased");
+            } else {
+                set_status(menu, "Could not erase the host key");
+            }
+            return true;
         case MENU_ACTION_REBOOT:
             if (menu->reboot_cb != NULL) {
                 set_status(menu, "Rebooting...");
@@ -1220,6 +1270,34 @@ static bool handle_scan_key(menu_t *menu, int key)
     return false;
 }
 
+static bool handle_logs_key(menu_t *menu, int key)
+{
+    if (key == MENU_KEY_ESC) {
+        menu->state = MENU_STATE_MAIN;
+        menu->log_offset = 0;
+        clear_status(menu);
+        return true;
+    }
+    if (key == MENU_KEY_UP) {
+        menu->log_offset++;
+        return true;
+    }
+    if (key == MENU_KEY_DOWN) {
+        if (menu->log_offset > 0) {
+            menu->log_offset--;
+        }
+        return true;
+    }
+    if (key == 'c' || key == 'C') {
+        if (menu->log_clear_cb != NULL) {
+            menu->log_clear_cb(menu->cb_ctx);
+        }
+        menu->log_offset = 0;
+        return true;
+    }
+    return false;
+}
+
 bool menu_handle_key(menu_t *menu, int key, uint32_t now_ms)
 {
     if (key == MENU_KEY_NONE || menu->exit_requested) {
@@ -1237,6 +1315,8 @@ bool menu_handle_key(menu_t *menu, int key, uint32_t now_ms)
         return handle_confirm_key(menu, key, now_ms);
     case MENU_STATE_SCAN:
         return handle_scan_key(menu, key);
+    case MENU_STATE_LOGS:
+        return handle_logs_key(menu, key);
     default:
         return false;
     }
