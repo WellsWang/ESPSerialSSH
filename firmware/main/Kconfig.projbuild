@@ -52,6 +52,14 @@ config ESPSERIALSSH_WIFI
       Initialise the Wi-Fi driver and connect to the configured SSID at boot.
       Disable for pure serial/loopback testing.
 
+config ESPSERIALSSH_APP
+    bool "Application mode: SSH shell with the menu on the button"
+    default n
+    help
+      Full application: connect automatically, run the interactive shell, and
+      suspend it when the configuration menu is opened with a short press.
+      A 10 s long press opens the factory-reset confirmation.
+
 config ESPSERIALSSH_SESSION
     bool "Open an interactive SSH shell on the terminal port"
     default n

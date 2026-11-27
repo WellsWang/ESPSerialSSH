@@ -20,6 +20,7 @@
 #include "freertos/task.h"
 #include "terminal_uart.h"
 #include "ssh_client.h"
+#include "ssh_session.h"
 #include "wifi_manager.h"
 
 #define TAG "menu_port"
@@ -33,6 +34,7 @@ static char s_ansi[ANSI_BUF_SIZE];
 
 static app_config_t *s_live_config;
 static volatile bool s_open_request;
+static volatile bool s_factory_request;
 static volatile bool s_open;
 
 static uint32_t now_ms(void)
@@ -43,6 +45,11 @@ static uint32_t now_ms(void)
 void menu_request_open(void)
 {
     s_open_request = true;
+}
+
+void menu_request_factory_reset(void)
+{
+    s_factory_request = true;
 }
 
 bool menu_is_open(void)
@@ -174,8 +181,13 @@ static void fill_diagnostics(menu_t *menu)
 
     menu->diag.slot = config_store_last_slot();
     menu->diag.configured = config_is_configured(&menu->saved);
-    snprintf(menu->diag.version, sizeof(menu->diag.version), "P4 / IDF %s",
+    snprintf(menu->diag.version, sizeof(menu->diag.version), "P8 / IDF %s",
              esp_get_idf_version());
+
+    menu->ssh.state[0] = '\0';
+    snprintf(menu->ssh.state, sizeof(menu->ssh.state), "%s",
+             ssh_session_state_name(ssh_session_state()));
+    ssh_session_get_counters(&menu->ssh.rx_bytes, &menu->ssh.tx_bytes);
 
     wifi_status_t wifi;
     wifi_manager_get_status(&wifi);
@@ -256,9 +268,13 @@ static void poll_scan(void)
     draw(false);
 }
 
-static void run_menu_session(void)
+static void run_menu_session(bool factory_reset)
 {
     bool configured = config_is_configured(s_live_config);
+
+    /* Stop forwarding before drawing: the session keeps running (and buffers
+     * its output) so the SSH connection survives the menu. */
+    ssh_session_suspend(true);
 
     menu_init(&s_menu, s_live_config, now_ms());
     s_menu.save_cb = save_cb;
@@ -267,13 +283,25 @@ static void run_menu_session(void)
     s_menu.ssh_test_cb = ssh_test_cb;
     fill_diagnostics(&s_menu);
 
+    if (factory_reset) {
+        s_menu.page = 3; /* System */
+        s_menu.confirm_action = MENU_ACTION_FACTORY_RESET;
+        s_menu.state = MENU_STATE_CONFIRM;
+    }
+
     if (!configured) {
         snprintf(s_menu.status, sizeof(s_menu.status),
                  "Not configured: set Network and SSH, then Save");
+    } else if (ssh_session_state() == SESSION_STATE_READY) {
+        snprintf(s_menu.status, sizeof(s_menu.status),
+                 "Session suspended: finish the menu to return to the shell");
     }
 
     s_open = true;
     board_led_set_state(BOARD_LED_MENU);
+    ESP_LOGI(TAG, "menu opened (factory_reset=%d, session=%s)",
+             factory_reset ? 1 : 0,
+             ssh_session_state_name(ssh_session_state()));
     draw(true);
 
     while (!menu_wants_exit(&s_menu)) {
@@ -308,11 +336,36 @@ static void run_menu_session(void)
         wifi_manager_apply(s_live_config);
     }
 
+    if (ssh_session_state() == SESSION_STATE_READY) {
+        /* Ask the shell for a fresh prompt; the buffered output follows. */
+        ssh_session_inject("\r", 1);
+    }
+    ssh_session_suspend(false);
+
     s_open = false;
-    board_led_set_state(BOARD_LED_IDLE);
+    board_led_set_state(BOARD_LED_CONNECTING);
 
     ESP_LOGI(TAG, "menu closed (configured=%d)",
              config_is_configured(s_live_config) ? 1 : 0);
+}
+
+static void update_led(void)
+{
+    if (s_open) {
+        return; /* the menu owns the LED while it is open */
+    }
+
+    switch (ssh_session_state()) {
+    case SESSION_STATE_READY:
+        board_led_set_state(BOARD_LED_SESSION);
+        break;
+    case SESSION_STATE_ERROR:
+        board_led_set_state(BOARD_LED_ERROR);
+        break;
+    default:
+        board_led_set_state(BOARD_LED_CONNECTING);
+        break;
+    }
 }
 
 static void menu_task(void *arg)
@@ -325,10 +378,13 @@ static void menu_task(void *arg)
     }
 
     while (true) {
-        if (s_open_request) {
+        if (s_open_request || s_factory_request) {
+            bool factory_reset = s_factory_request;
             s_open_request = false;
-            run_menu_session();
+            s_factory_request = false;
+            run_menu_session(factory_reset);
         }
+        update_led();
         vTaskDelay(pdMS_TO_TICKS(100));
     }
 }

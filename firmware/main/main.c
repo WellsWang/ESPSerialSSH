@@ -139,12 +139,14 @@ static void button_callback(board_button_event_t event, void *context)
         ESP_LOGI(TAG, "button: short press");
         board_led_set_state(BOARD_LED_ACTIVITY);
         log_uart_stats();
-#if CONFIG_ESPSERIALSSH_UART_MENU
+#if CONFIG_ESPSERIALSSH_UART_MENU || CONFIG_ESPSERIALSSH_APP
         menu_request_open();
 #endif
     } else {
-        ESP_LOGW(TAG, "button: long press (factory reset arrives in P8)");
-        board_led_set_state(BOARD_LED_ERROR);
+        ESP_LOGW(TAG, "button: long press -> factory reset confirmation");
+#if CONFIG_ESPSERIALSSH_UART_MENU || CONFIG_ESPSERIALSSH_APP
+        menu_request_factory_reset();
+#endif
     }
 }
 
@@ -274,10 +276,13 @@ void app_main(void)
                                       button_callback, NULL));
 
     if (board_button_is_held(CONFIG_ESPSERIALSSH_BUTTON_GPIO, 2000)) {
-        ESP_LOGW(TAG, "button held at boot: menu request (menu arrives in P3)");
+        ESP_LOGW(TAG, "button held at boot: opening the menu");
         board_led_set_state(BOARD_LED_MENU);
+#if CONFIG_ESPSERIALSSH_UART_MENU || CONFIG_ESPSERIALSSH_APP
+        menu_request_open();
+#endif
         vTaskDelay(pdMS_TO_TICKS(2000));
-        board_led_set_state(BOARD_LED_IDLE);
+        board_led_set_state(BOARD_LED_CONNECTING);
     }
 
 #if CONFIG_ESPSERIALSSH_WIFI
@@ -327,6 +332,10 @@ void app_main(void)
 #elif CONFIG_ESPSERIALSSH_SESSION
     ssh_session_start(&cfg);
     ESP_LOGI(TAG, "session mode: UART1 is bridged to the SSH shell");
+#elif CONFIG_ESPSERIALSSH_APP
+    ssh_session_start(&cfg);
+    menu_start(&cfg);
+    ESP_LOGI(TAG, "app mode: shell on the terminal, menu on the button");
 #else
     BaseType_t ok = xTaskCreate(echo_task, "uart_echo", 4096, NULL, 9, NULL);
     if (ok != pdPASS) {

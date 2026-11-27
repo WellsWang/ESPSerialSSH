@@ -11,20 +11,19 @@
 
 #define TAG "board_led"
 
-#define LED_TICK_MS      20
-#define LED_ACTIVITY_MS  900
-#define LED_ERROR_MS     2000
-#define LED_IDLE_HALF_MS 500
-#define LED_FLASH_HALF_MS 100
-#define LED_ERROR_HALF_MS 250
+#define LED_TICK_MS        20
+#define LED_ACTIVITY_MS    900
+#define LED_BLINK_HALF_MS  500
+#define LED_FLASH_HALF_MS  100
 
 /* Keep the on-board LED dim; it is an indicator, not a lamp. */
-#define LED_LEVEL        48
+#define LED_LEVEL          48
 
 static led_strip_handle_t s_strip;
 static bool s_ready;
 
 static board_led_state_t s_state = BOARD_LED_OFF;
+static board_led_state_t s_fallback = BOARD_LED_CONNECTING;
 static int64_t s_state_start_ms;
 
 static uint8_t s_last_r;
@@ -69,32 +68,34 @@ static void led_task(void *arg)
         int64_t elapsed = now - s_state_start_ms;
 
         if (s_state == BOARD_LED_ACTIVITY && elapsed >= LED_ACTIVITY_MS) {
-            s_state = BOARD_LED_IDLE;
-            s_state_start_ms = now;
-            elapsed = 0;
-        } else if (s_state == BOARD_LED_ERROR && elapsed >= LED_ERROR_MS) {
-            s_state = BOARD_LED_IDLE;
+            s_state = s_fallback;
             s_state_start_ms = now;
             elapsed = 0;
         }
 
         switch (s_state) {
-        case BOARD_LED_IDLE: {
-            bool on = ((elapsed / LED_IDLE_HALF_MS) & 1) == 0;
+        case BOARD_LED_CONNECTING: {
+            bool on = ((elapsed / LED_BLINK_HALF_MS) & 1) == 0;
             apply_color(0, 0, on ? LED_LEVEL : 0);
+            break;
+        }
+        case BOARD_LED_READY:
+            apply_color(0, 0, LED_LEVEL);
+            break;
+        case BOARD_LED_SESSION:
+            apply_color(0, LED_LEVEL, 0);
+            break;
+        case BOARD_LED_MENU:
+            apply_color(LED_LEVEL, LED_LEVEL, 0);
+            break;
+        case BOARD_LED_ERROR: {
+            bool on = ((elapsed / LED_BLINK_HALF_MS) & 1) == 0;
+            apply_color(on ? LED_LEVEL : 0, 0, 0);
             break;
         }
         case BOARD_LED_ACTIVITY: {
             bool on = ((elapsed / LED_FLASH_HALF_MS) & 1) == 0;
             apply_color(0, on ? LED_LEVEL : 0, 0);
-            break;
-        }
-        case BOARD_LED_MENU:
-            apply_color(LED_LEVEL, LED_LEVEL, 0);
-            break;
-        case BOARD_LED_ERROR: {
-            bool on = ((elapsed / LED_ERROR_HALF_MS) & 1) == 0;
-            apply_color(on ? LED_LEVEL : 0, 0, 0);
             break;
         }
         case BOARD_LED_OFF:
@@ -147,7 +148,8 @@ esp_err_t board_led_init(int gpio)
     vTaskDelay(pdMS_TO_TICKS(200));
     s_last_valid = false;
 
-    s_state = BOARD_LED_IDLE;
+    s_state = BOARD_LED_CONNECTING;
+    s_fallback = BOARD_LED_CONNECTING;
     s_state_start_ms = now_ms();
 
     BaseType_t ok = xTaskCreate(led_task, "led", 3072, NULL, 3, NULL);
@@ -162,6 +164,15 @@ esp_err_t board_led_init(int gpio)
 
 void board_led_set_state(board_led_state_t state)
 {
+    if (state == s_state) {
+        return; /* keep the blink phase stable when polled repeatedly */
+    }
+
+    if (state != BOARD_LED_ACTIVITY && state != BOARD_LED_MENU &&
+        state != BOARD_LED_ERROR) {
+        s_fallback = state;
+    }
+
     s_state = state;
     s_state_start_ms = now_ms();
 }

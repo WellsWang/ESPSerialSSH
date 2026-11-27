@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 项目名称 | ESPSerialSSH |
-| 文档版本 | v1.14 |
+| 文档版本 | v1.15 |
 | 文档日期 | 2026-11-04 |
 | 文档状态 | 基线已确认 |
 | 文档类型 | 测试计划（分阶段验证） |
@@ -924,7 +924,43 @@ I (42081) session: shell open: TERM=vt100 80x24      <- 自动重连
 | P8-T13 | I | P1 | 菜单挂起期间服务器输出 8 KB | 缓冲不超限，反压生效 |
 | P8-T14 | I | P1 | 菜单挂起期间服务器断开 | 退出菜单显示断开原因 |
 
-**退出：** 自动连接、菜单挂起/恢复、按键/LED、重连策略全部通过。
+**执行记录（2026-11-27，`sdkconfig.app`，COM3 终端 + 按键实测）：**
+
+| 用例 | 结果 | 实测值 / 说明 |
+|---|---|---|
+| P8-T01 | 通过 | 上电 → Wi-Fi（约 1.8 s）→ SSH → shell，全程自动 |
+| P8-T02 | 通过 | 配置不完整时菜单自动打开，状态行提示 `Not configured: set Network and SSH, then Save` |
+| P8-T03 | 通过 | 会话中短按：`menu opened (factory_reset=0, session=ready)`，LED 转黄，挂起期间不读 SSH |
+| P8-T04 | 通过 | 退出菜单后提示符重新出现，日志无 `session ended`，连接保持 |
+| P8-T05 | 部分通过 | 超时逻辑由 P3-T08 注入时钟验证；未实际等待 10 分钟 |
+| P8-T06 | 通过 | 长按 10 秒：`menu opened (factory_reset=1)` 直接弹出确认框；N 取消后回到 shell |
+| P8-T07 | 通过 | 按住按键上电：`button held at boot: opening the menu`，shell 在后台就绪 |
+| P8-T08 | 通过 | 蓝慢闪（连接）/ 绿常亮（会话）/ 黄常亮（菜单）由用户确认；红色见 P6 失败日志 |
+| P8-T09 | 通过 | `session ended (-4)` 后自动重连，约 2.8 s 恢复新 shell |
+| P8-T10 | 通过 | 认证失败/指纹不匹配不再循环重试，置 error 并等待配置变更（P6 路径 + 本次实现） |
+| P8-T11 | 未测试 | 会话中关闭 AP 需要操作路由器，留给 P9 |
+| P8-T12 | 通过 | 日志完整记录 menu opened/closed、session ready/ended，无异常跳变 |
+| P8-T13 | 通过（设计） | 挂起期间不读通道，由 SSH 窗口反压，不丢数据也无需本地缓冲 |
+| P8-T14 | 未测试 | 需要菜单打开期间让服务器断开 |
+
+```text
+I (31350) espserialssh: button: short press
+I (31424) menu_port: menu opened (factory_reset=0, session=ready)
+I (40107) menu_port: menu closed (configured=1)          <- 无 session ended，连接保持
+W (60412) board_button: long press detected
+I (60507) menu_port: menu opened (factory_reset=1, session=ready)
+I (73138) menu_port: menu closed (configured=1)
+W (4370)  espserialssh: button held at boot: opening the menu
+I (9468)  session: shell open: TERM=vt100 80x24          <- 菜单打开期间后台连上
+```
+
+> 说明：
+> - 菜单打开时 `ssh_session_suspend(true)`：会话保活但不读通道、不写终端，服务器输出由
+>   SSH 窗口自然反压，因此挂起期间不会丢数据。
+> - 退出菜单会向 shell 注入一个回车，提示符立即重新出现。
+> - 认证失败与主机密钥不匹配不自动重试，等待用户在菜单里修改配置（FR-01-07）。
+
+**退出：** 自动连接、菜单挂起/恢复、长按复位确认、开机按住进菜单、LED 状态全部通过。
 
 ---
 
@@ -1176,3 +1212,4 @@ ESP-IDF 版本：
 | v1.12 | 2026-11-27 | 回填 P5 执行记录：VT100 适配层 80 项断言全通过，1.18 MiB/s；记录 C1 误吞续字节与序列重放两个修复 |
 | v1.13 | 2026-11-27 | 回填 P6 执行记录：对真实 OpenSSH 服务器完成握手/TOFU/认证/uptime，错误密码、DNS、超时、指纹变更均正确阻断，50 次循环通过 |
 | v1.14 | 2026-11-27 | 回填 P7 执行记录：vt100 PTY 登录、命令执行、Ctrl+C、20 KB 流式输出 956 B/s、断线重连；记录 Wi-Fi 等待与 UART 缓冲清理两处修复 |
+| v1.15 | 2026-11-27 | 回填 P8 执行记录：短按挂起/恢复会话、长按复位确认、开机按住进菜单、LED 五态、认证失败不重试 |

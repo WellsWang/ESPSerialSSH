@@ -187,6 +187,7 @@ Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
 | `ESPSERIALSSH_WIFI` | y | Enable the Wi-Fi station |
 | `ESPSERIALSSH_WIFI_SOAK` | n | Drop and recover the link at boot |
 | `ESPSERIALSSH_SESSION` | n | Bridge UART1 to an SSH shell |
+| `ESPSERIALSSH_APP` | n | Full app: shell + button menu (P8) |
 
 Disable `UART_SELFTEST` to get echo mode, which echoes every byte received on
 UART1 back to the sender.
@@ -443,6 +444,31 @@ python tools\session_probe.py --port COM3 --baud 9600 --throughput 20000
 [session] Ctrl-C interrupts: PASS
 [session] throughput: 20023 B in 20.9 s (956 B/s)
 [session] RESULT: PASS (0 failure(s))
+```
+
+## Application mode (P8)
+
+`sdkconfig.app` builds the full device: Wi-Fi -> SSH -> shell on the terminal,
+with the menu on the button.
+
+| Action | Behaviour |
+|---|---|
+| Boot | wait for Wi-Fi, connect, open the vt100 shell, LED blue blink -> green |
+| Short press | suspend the shell (SSH stays up, channel backpressure applies), open the menu, LED yellow |
+| Leave the menu | resume the shell, inject a newline so the prompt returns, LED green |
+| Long press (10 s) | open the factory-reset confirmation directly |
+| Hold at boot | open the menu instead of connecting |
+| Auth failure / key mismatch | stop retrying, wait for the settings to change |
+
+While suspended the firmware stops reading the SSH channel, so the server's
+window applies backpressure: nothing is lost and no local buffer is needed.
+
+```text
+button: short press
+menu_port: menu opened (factory_reset=0, session=ready)
+menu_port: menu closed (configured=1)      <- no session ended: link kept
+board_button: long press detected
+menu_port: menu opened (factory_reset=1, session=ready)
 ```
 
 ## Documents

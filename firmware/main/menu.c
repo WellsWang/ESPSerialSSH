@@ -232,6 +232,7 @@ static const menu_item_t diagnostics_items[] = {
     ITEM_INFO("Wi-Fi IP", MENU_INFO_WIFI_IP),
     ITEM_INFO("Wi-Fi RSSI", MENU_INFO_WIFI_RSSI),
     ITEM_INFO("Wi-Fi reconnects", MENU_INFO_RECONNECTS),
+    ITEM_INFO("SSH session", MENU_INFO_SSH),
     ITEM_INFO("UART1 bytes", MENU_INFO_UART),
     ITEM_INFO("UART1 overflow", MENU_INFO_OVF),
     ITEM_INFO("Config slot", MENU_INFO_SLOT),
@@ -421,6 +422,10 @@ static void format_info(const menu_t *menu, int which, char *out, size_t cap)
     }
     case MENU_INFO_RECONNECTS:
         snprintf(out, cap, "%u", (unsigned)menu->wifi.reconnects);
+        break;
+    case MENU_INFO_SSH:
+        snprintf(out, cap, "%s  rx %u / tx %u", menu->ssh.state,
+                 (unsigned)menu->ssh.rx_bytes, (unsigned)menu->ssh.tx_bytes);
         break;
     default:
         out[0] = '\0';

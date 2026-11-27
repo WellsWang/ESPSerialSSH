@@ -33,6 +33,29 @@ typedef struct {
 } ssh_session_t;
 
 static ssh_session_t s_sess;
+static volatile ssh_session_state_t s_state = SESSION_STATE_IDLE;
+static volatile bool s_suspended;
+
+ssh_session_state_t ssh_session_state(void)
+{
+    return s_state;
+}
+
+const char *ssh_session_state_name(ssh_session_state_t state)
+{
+    switch (state) {
+    case SESSION_STATE_IDLE:
+        return "idle";
+    case SESSION_STATE_CONNECTING:
+        return "connecting";
+    case SESSION_STATE_READY:
+        return "ready";
+    case SESSION_STATE_ERROR:
+        return "error";
+    default:
+        return "?";
+    }
+}
 
 static void uart_sink(void *ctx, const char *data, size_t len)
 {
@@ -145,6 +168,17 @@ int ssh_session_poll(void)
         return -1;
     }
 
+    if (s_suspended) {
+        /* While the menu owns the terminal we deliberately do not read the
+         * channel: the SSH window fills and the server blocks, so nothing is
+         * lost and no local buffer is needed. Keepalives keep the link alive. */
+        if (s_sess.keepalive_configured) {
+            int seconds_to_next = 0;
+            libssh2_keepalive_send(session, &seconds_to_next);
+        }
+        return 0;
+    }
+
     int moved = 0;
 
     /* Server -> terminal, through the VT100 adapter. */
@@ -238,6 +272,25 @@ bool ssh_session_is_open(void)
     return s_sess.channel != NULL;
 }
 
+void ssh_session_suspend(bool suspended)
+{
+    s_suspended = suspended;
+}
+
+void ssh_session_inject(const void *data, size_t len)
+{
+    if (data == NULL || len == 0) {
+        return;
+    }
+    size_t space = sizeof(s_sess.tx) - s_sess.tx_len;
+    size_t copy = len < space ? len : space;
+    memcpy(s_sess.tx + s_sess.tx_len, data, copy);
+    s_sess.tx_len += copy;
+    if (copy < len) {
+        s_sess.tx_dropped += (uint32_t)(len - copy);
+    }
+}
+
 void ssh_session_get_counters(uint32_t *rx_from_ssh, uint32_t *tx_to_ssh)
 {
     if (rx_from_ssh != NULL) {
@@ -251,6 +304,12 @@ void ssh_session_get_counters(uint32_t *rx_from_ssh, uint32_t *tx_to_ssh)
 /* -------------------------------------------------------------------------- */
 /* Background task                                                            */
 /* -------------------------------------------------------------------------- */
+
+static bool ssh_config_changed(const app_config_t *snapshot,
+                               const app_config_t *live)
+{
+    return memcmp(&snapshot->ssh, &live->ssh, sizeof(cfg_ssh_t)) != 0;
+}
 
 static void session_task(void *arg)
 {
@@ -274,9 +333,36 @@ static void session_task(void *arg)
     }
 
     for (;;) {
+        if (!config_is_configured(cfg)) {
+            s_state = SESSION_STATE_IDLE;
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            continue;
+        }
+
+        s_state = SESSION_STATE_CONNECTING;
         ssh_result_t result;
         ssh_err_t err = ssh_session_open(cfg, &result);
         if (err != SSH_OK) {
+            s_state = SESSION_STATE_ERROR;
+
+            /* Bad credentials or an untrusted host key must not be retried in a
+             * loop: wait until the user changes the settings. */
+            if (err == SSH_ERR_AUTH || err == SSH_ERR_HOST_KEY_MISMATCH ||
+                err == SSH_ERR_HOST_KEY_NEW || err == SSH_ERR_NOT_CONFIGURED) {
+                ESP_LOGE(TAG, "stopping: %s", result.message[0]
+                                                 ? result.message
+                                                 : ssh_err_text(err));
+                ESP_LOGW(TAG, "open the menu and fix the SSH settings to retry");
+
+                app_config_t snapshot = *cfg;
+                while (!ssh_config_changed(&snapshot, cfg)) {
+                    vTaskDelay(pdMS_TO_TICKS(2000));
+                }
+                ESP_LOGI(TAG, "SSH settings changed, retrying");
+                attempt = 0;
+                continue;
+            }
+
             attempt++;
             uint32_t delay_s = wifi_backoff_delay(attempt);
             ESP_LOGE(TAG, "connect failed: %s", result.message[0]
@@ -287,6 +373,7 @@ static void session_task(void *arg)
             continue;
         }
 
+        s_state = SESSION_STATE_READY;
         attempt = 0;
         int64_t started = esp_timer_get_time();
         int reason = 0;
@@ -303,6 +390,7 @@ static void session_task(void *arg)
         ESP_LOGW(TAG, "session ended (%d) after %lld s", reason,
                  (long long)elapsed_s);
         ssh_session_close();
+        s_state = SESSION_STATE_CONNECTING;
 
         /* Sending a newline lets the terminal see the shell end cleanly. */
         static const char goodbye[] = "\r\n[disconnected]\r\n";

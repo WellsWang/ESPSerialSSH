@@ -104,6 +104,7 @@ typedef enum {
     MENU_INFO_WIFI_IP,
     MENU_INFO_WIFI_RSSI,
     MENU_INFO_RECONNECTS,
+    MENU_INFO_SSH,
 } menu_info_t;
 
 typedef struct {
@@ -154,6 +155,12 @@ typedef struct {
 } menu_wifi_info_t;
 
 typedef struct {
+    char state[16];
+    uint32_t rx_bytes;
+    uint32_t tx_bytes;
+} menu_ssh_info_t;
+
+typedef struct {
     uint32_t uptime_s;
     uint32_t free_heap;
     uint32_t min_heap;
@@ -186,6 +193,7 @@ typedef struct {
     uint32_t timeout_ms;
     menu_diag_t diag;
     menu_wifi_info_t wifi;
+    menu_ssh_info_t ssh;
     menu_scan_t scan;
     bool scan_request;   /* set when the menu wants a scan to start */
 
@@ -223,5 +231,8 @@ void menu_start(app_config_t *live_config);
 
 /* Ask the menu task to open the menu (used by the button callback). */
 void menu_request_open(void);
+
+/* Ask the menu task to open the factory-reset confirmation. */
+void menu_request_factory_reset(void);
 
 bool menu_is_open(void);
