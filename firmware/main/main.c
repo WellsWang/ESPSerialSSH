@@ -13,6 +13,8 @@
 
 #include "board_button.h"
 #include "board_led.h"
+#include "config.h"
+#include "config_store.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
@@ -29,6 +31,50 @@
 #include "uart_soak.h"
 
 static const char *TAG = "espserialssh";
+
+static terminal_uart_config_t uart_config_from(const app_config_t *cfg)
+{
+    terminal_uart_config_t uart = {
+        .baud = (int)cfg->serial.baud,
+        .data_bits = cfg->serial.data_bits,
+        .parity = TERM_UART_PARITY_NONE,
+        .stop_bits = cfg->serial.stop_bits,
+        .tx_gpio = CONFIG_ESPSERIALSSH_UART_TX_GPIO,
+        .rx_gpio = CONFIG_ESPSERIALSSH_UART_RX_GPIO,
+    };
+
+    if (cfg->serial.parity == CFG_PARITY_EVEN) {
+        uart.parity = TERM_UART_PARITY_EVEN;
+    } else if (cfg->serial.parity == CFG_PARITY_ODD) {
+        uart.parity = TERM_UART_PARITY_ODD;
+    }
+    return uart;
+}
+
+static void load_configuration(app_config_t *cfg, bool *configured)
+{
+    esp_err_t err = config_store_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "NVS unavailable (%s), using defaults", esp_err_to_name(err));
+        config_set_defaults(cfg);
+        *configured = false;
+        return;
+    }
+
+    err = config_store_load(cfg, configured, NULL);
+    if (err == ESP_ERR_NOT_FOUND) {
+        ESP_LOGW(TAG, "no saved configuration yet; defaults are in use");
+    } else if (err != ESP_OK) {
+        ESP_LOGE(TAG, "configuration load failed: %s", esp_err_to_name(err));
+    }
+
+    char summary[320];
+    config_describe(cfg, summary, sizeof(summary));
+    ESP_LOGI(TAG, "config: %s", summary);
+    ESP_LOGI(TAG, "config: slot=%c configured=%d schema=%u",
+             config_store_last_slot(), *configured ? 1 : 0,
+             (unsigned)cfg->system.config_version);
+}
 
 static void log_board_info(void)
 {
@@ -113,18 +159,17 @@ void app_main(void)
 {
     log_board_info();
 
-    terminal_uart_config_t config = {
-        .baud = CONFIG_ESPSERIALSSH_UART_BAUD,
-        .data_bits = 8,
-        .parity = TERM_UART_PARITY_NONE,
-        .stop_bits = 1,
-        .tx_gpio = CONFIG_ESPSERIALSSH_UART_TX_GPIO,
-        .rx_gpio = CONFIG_ESPSERIALSSH_UART_RX_GPIO,
-    };
+    app_config_t cfg;
+    bool configured = false;
+    load_configuration(&cfg, &configured);
+
+    terminal_uart_config_t config = uart_config_from(&cfg);
 
     ESP_ERROR_CHECK(terminal_uart_init(&config));
 
-    esp_err_t led_err = board_led_init(CONFIG_ESPSERIALSSH_LED_GPIO);
+    esp_err_t led_err = board_led_init(cfg.system.led_enabled
+                                           ? CONFIG_ESPSERIALSSH_LED_GPIO
+                                           : -1);
     if (led_err != ESP_OK) {
         ESP_LOGW(TAG, "status LED unavailable: %s", esp_err_to_name(led_err));
     }
@@ -138,6 +183,11 @@ void app_main(void)
         vTaskDelay(pdMS_TO_TICKS(2000));
         board_led_set_state(BOARD_LED_IDLE);
     }
+
+#if CONFIG_ESPSERIALSSH_CONFIG_SELFTEST
+    int failures = config_test_run();
+    ESP_LOGI(TAG, "config self-test: %d failure(s)", failures);
+#endif
 
 #if CONFIG_ESPSERIALSSH_UART_SOAK
     static const int soak_bauds[] = {9600, 115200};

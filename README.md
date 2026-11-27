@@ -181,9 +181,48 @@ Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
 | `ESPSERIALSSH_LED_GPIO` | 48 | WS2812 status LED (-1 disables) |
 | `ESPSERIALSSH_UART_SELFTEST` | y | Run loopback self-test at boot |
 | `ESPSERIALSSH_UART_SOAK` | n | Run the sustained soak test at boot |
+| `ESPSERIALSSH_CONFIG_SELFTEST` | n | Run the P2 config tests at boot (destructive) |
 
 Disable `UART_SELFTEST` to get echo mode, which echoes every byte received on
 UART1 back to the sender.
+
+## Configuration storage (P2)
+
+`main/config.c` defines the complete configuration model: Wi-Fi, SSH, serial
+and system sections, with defaults, range checks, a portable little-endian
+serialisation format, CRC32, schema migration and secret masking. It has no
+ESP-IDF dependency, so it can be unit-tested on a PC with any C99 compiler:
+
+```powershell
+cc -o test_config main/config.c main/config_test.c -I main
+```
+
+`main/config_store.c` persists it in NVS with two slots written alternately.
+Each slot carries a 16-byte header (magic, schema, sequence, payload length,
+payload CRC32), so the newest valid slot wins. A power loss during a write, a
+corrupted payload or a bad CRC falls back to the previous slot; a save with no
+valid slot writes a fresh one.
+
+At boot the firmware loads the configuration, applies `serial.*` to UART1 and
+uses `system.led_enabled` to gate the status LED. Everything else is consumed by
+later phases. The summary line never contains passwords:
+
+```text
+config: name=ESPSerialSSH wifi=(unset) dhcp=1 ip=dhcp ssh=(unset)@(unset):22 auto=1 keep=30s serial=9600 8N1 80x24 led=1
+config: slot=- configured=0 schema=1
+```
+
+Run the P2 test suite (115 assertions, destructive: erases the configuration):
+
+```powershell
+idf.py -B build-cfg -DSDKCONFIG=build-cfg/sdkconfig `
+        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.cfgtest' build
+idf.py -B build-cfg -p COM6 flash
+```
+
+```text
+[config-test] 115 checks, 0 failure(s): ALL PASS
+```
 
 ## Documents
 

@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 项目名称 | ESPSerialSSH |
-| 文档版本 | v1.8 |
+| 文档版本 | v1.9 |
 | 文档日期 | 2026-11-04 |
 | 文档状态 | 基线已确认 |
 | 文档类型 | 测试计划（分阶段验证） |
@@ -542,6 +542,36 @@ total: sent 41728 B, received 25503 B, wrong bytes 1
 | P2-T09 | U | P1 | 并发读/写保护 | 不出现撕裂配置 |
 | P2-T10 | C | P1 | NVS 空间不足 | 保存失败有明确错误，不崩溃 |
 
+**执行记录（2026-11-27，`sdkconfig.cfgtest` 构建，115 项检查）：**
+
+| 用例 | 结果 | 实测值 / 说明 |
+|---|---|---|
+| P2-T01 | 通过 | 空 NVS 返回默认值并标记 `configured=0`（9600 8N1、80×24、TOFU、keepalive 30、菜单超时 600） |
+| P2-T02 | 通过 | 全字段 pack→unpack 逐字节一致；短缓冲区被拒绝 |
+| P2-T03 | 通过 | 30 组非法输入均返回对应错误码与英文提示（IP/掩码/网关/DNS/主机名/SSH 主机/端口/用户/密码长度/keepalive/超时/波特率/数据位/停止位/流控/列数/行数/设备名/菜单超时/日志级别） |
+| P2-T04 | 通过 | 篡改 1 字节 → CRC 不匹配；截断的当前版本载荷 → `CFG_ERR_CORRUPT`；空载荷 → 拒绝 |
+| P2-T05 | 通过 | 双槽 + 序号 + CRC：人为破坏最新槽载荷后仍加载上一槽的值；下一次保存自动修复 |
+| P2-T06 | 通过 | 恢复出厂后两个槽和 `hostkeys` 命名空间均被清除，`load` 返回 `NOT_FOUND` |
+| P2-T07 | 通过 | 摘要与日志不含 Wi-Fi/SSH 密码；`config_redact()` 输出固定 8 个 `*`，不泄露长度 |
+| P2-T08 | 通过 | 构造 schema 0 载荷：已存在字段迁移，新增字段取默认值，版本号升级为 1 |
+| P2-T09 | 通过 | 两个任务各写 40 次（共 82 次提交），结束后配置可解析、设备名与 keepalive 来自同一次写入，无撕裂 |
+| P2-T10 | 通过 | NVS 写满（71 个键 / 54,400 B）后保存返回 `ESP_ERR_NVS_NOT_ENOUGH_SPACE`，旧配置仍可加载；腾出空间后保存恢复 |
+
+```text
+[config-test] 115 checks, 0 failure(s): ALL PASS
+E (6216) config_store: writing slot a failed: ESP_ERR_NVS_NOT_ENOUGH_SPACE   <- 预期
+I (6223) config_store: loaded slot b seq 82 schema 1 (configured=1)          <- 旧值仍在
+```
+
+> 说明：
+> - 测试固件为 `firmware/sdkconfig.cfgtest`（`CONFIG_ESPSERIALSSH_CONFIG_SELFTEST=y`），构建到独立目录 `build-cfg`；
+>   该模式会擦除配置，常规构建默认关闭。
+> - 测试代码 `main/config_test.c` 不依赖 ESP-IDF 的上半部分可在 PC 上直接编译：
+>   `cc -o test_config main/config.c main/config_test.c -I main`。当前机器未安装主机 C 编译器，
+>   因此 P2 的 U 类用例在设备上执行（同一份源码、同一套断言）。
+> - P2-T05/T09/T10 原本被标记为 C（组合）类，这里用设备内测试代替人工断电：破坏槽载荷等价于写入被中断，
+>   并发写入用两个 FreeRTOS 任务实现。
+
 **退出：** 配置保存/加载/损坏恢复/脱敏全部通过。
 
 ---
@@ -936,3 +966,4 @@ ESP-IDF 版本：
 | v1.6 | 2026-11-27 | 回填 P1 按键与 LED：P1-T10/T11 转为通过；确认板载 WS2812 在 GPIO48，记录开机彩灯自检与四种状态实测 |
 | v1.7 | 2026-11-27 | 回填 P1 RS-232 端到端结果：MAX3232 + FTDI USB-RS232 在 9600 回显零失配、30 s 连续流零失配，P1-T12 转为通过 |
 | v1.8 | 2026-11-27 | 回填 P1-T15 热拔插结果：拔线期间 0 B/s、插回后恢复 968 B/s，稳态误码 0，设备未重启；新增 `--hotplug` 测试模式 |
+| v1.9 | 2026-11-27 | 回填 P2 执行记录：配置模型/NVS 双槽/迁移/脱敏全部通过（115 项断言），P2-T01～T10 全部转为通过 |

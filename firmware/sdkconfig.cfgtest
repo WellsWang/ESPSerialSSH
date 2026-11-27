@@ -1,0 +1,11 @@
+# Configuration test profile (P2-T01 .. P2-T10).
+#
+# Build with:
+#   idf.py -B build-cfg -DSDKCONFIG=build-cfg/sdkconfig \
+#           -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.cfgtest" build
+#   idf.py -B build-cfg -p COM6 flash
+#
+# The tests are destructive: they erase the stored configuration and finish with
+# a factory reset, so never enable this in a normal build.
+
+CONFIG_ESPSERIALSSH_CONFIG_SELFTEST=y
