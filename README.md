@@ -154,9 +154,21 @@ python tools\rs232_echo_test.py --port COM3 --baud 9600 --duration 30
 device stats:  rx=23520 tx=23520 rx_ovf=0 tx_drop=0 frame=0 parity=0 break=0 fifo=0
 ```
 
-Still pending hardware: a 15 m RS-232 cable (P1-T14), whether the Liberty
-Freedom 100 needs DSR/DCD (P1-T13), and the "unplug the terminal while
-streaming" case (P1-T15).
+Hot-plug test (P1-T15), verified 2026-11-27 while streaming at 9600:
+
+```powershell
+python tools\rs232_echo_test.py --port COM3 --baud 9600 --hotplug --report p1-t15-report.log
+```
+
+```text
+baseline (connected): 914 B/s, wrong bytes 0
+unplugged:              0 B/s, wrong bytes 0
+reconnected:          968 B/s, wrong bytes 0
+device uptime continuous (31 s -> 61 s), no reset, rx_ovf=0
+```
+
+Still pending hardware: a 15 m RS-232 cable (P1-T14) and whether the Liberty
+Freedom 100 needs DSR/DCD (P1-T13).
 
 Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
 

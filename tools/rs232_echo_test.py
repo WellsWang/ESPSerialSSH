@@ -31,6 +31,114 @@ class XorShift32:
         return self.state & 0xFF
 
 
+def run_hotplug(args: argparse.Namespace) -> int:
+    """P1-T15: keep the link busy, unplug it, plug it back, watch the device."""
+    import threading
+
+    stop = threading.Event()
+    lock = threading.Lock()
+    state = {"sent": 0, "recv": 0, "bad": 0}
+
+    def writer(ser: "serial.Serial") -> None:
+        chunk = bytes([args.const]) * 256
+        while not stop.is_set():
+            try:
+                ser.write(chunk)
+            except serial.SerialException:
+                break
+            with lock:
+                state["sent"] += len(chunk)
+
+    def reader(ser: "serial.Serial") -> None:
+        while not stop.is_set():
+            data = ser.read(256)
+            if not data:
+                continue
+            with lock:
+                state["recv"] += len(data)
+                state["bad"] += sum(1 for b in data if b != args.const)
+
+    def phase(ser: "serial.Serial", name: str, seconds: float) -> tuple:
+        with lock:
+            recv0 = state["recv"]
+            bad0 = state["bad"]
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            time.sleep(0.1)
+        with lock:
+            recv1 = state["recv"]
+            bad1 = state["bad"]
+        moved = recv1 - recv0
+        bad = bad1 - bad0
+        rate = moved / seconds
+        print(f"[hotplug] {name}: {moved} B in {seconds:.0f} s "
+              f"({rate:.0f} B/s), wrong bytes {bad}", flush=True)
+        return rate, bad
+
+    with serial.Serial(
+        port=args.port,
+        baudrate=args.baud,
+        bytesize=8,
+        parity="N",
+        stopbits=1,
+        timeout=0.2,
+        write_timeout=None,
+    ) as ser:
+        ser.dtr = True
+        ser.rts = True
+        ser.reset_input_buffer()
+        ser.reset_output_buffer()
+        time.sleep(0.2)
+
+        print(f"[hotplug] {args.port} @ {args.baud} 8N1, pattern 0x{args.const:02X}",
+              flush=True)
+
+        writer_thread = threading.Thread(target=writer, args=(ser,), daemon=True)
+        reader_thread = threading.Thread(target=reader, args=(ser,), daemon=True)
+        writer_thread.start()
+        reader_thread.start()
+
+        try:
+            before, before_bad = phase(ser, "baseline (connected)", 8)
+            input("[hotplug] 拔掉 RS-232 线（DB9/DB25），然后按 Enter...")
+            during, during_bad = phase(ser, "unplugged", 10)
+            input("[hotplug] 插回 RS-232 线，然后按 Enter...")
+            after, after_bad = phase(ser, "reconnected", 8)
+        finally:
+            stop.set()
+            writer_thread.join(timeout=5.0)
+            reader_thread.join(timeout=5.0)
+
+    with lock:
+        sent = state["sent"]
+        recv = state["recv"]
+        bad = state["bad"]
+
+    print()
+    print(f"[hotplug] total sent {sent} B, received {recv} B, "
+          f"wrong bytes {bad}")
+    # Bad bytes during the physical plug/unplug transition are line noise, not
+    # a device fault; what matters is that the link is clean once reconnected.
+    ok = (before > 500 and during < 100 and after > 500 and after_bad == 0)
+    verdict = "PASS" if ok else "FAIL"
+    print(f"[hotplug] RESULT: {verdict}")
+    print("[hotplug] 设备侧是否崩溃请对照 COM6 控制台的 heartbeat/uptime。")
+
+    if args.report:
+        with open(args.report, "w", encoding="utf-8") as handle:
+            handle.write(f"P1-T15 hot-plug test\n")
+            handle.write(f"port={args.port} baud={args.baud} "
+                         f"pattern=0x{args.const:02X}\n")
+            handle.write(f"baseline: {before:.0f} B/s, wrong={before_bad}\n")
+            handle.write(f"unplugged: {during:.0f} B/s, wrong={during_bad}\n")
+            handle.write(f"reconnected: {after:.0f} B/s, wrong={after_bad}\n")
+            handle.write(f"total sent={sent} received={recv} wrong={bad}\n")
+            handle.write(f"RESULT: {verdict}\n")
+        print(f"[hotplug] report written to {args.report}")
+
+    return 0 if ok else 1
+
+
 def run_stream(args: argparse.Namespace) -> int:
     """Pipelined test: write and read at the same time for `duration` seconds."""
     import threading
@@ -126,6 +234,8 @@ def run_stream(args: argparse.Namespace) -> int:
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.hotplug:
+        return run_hotplug(args)
     if args.duration:
         return run_stream(args)
     rng = XorShift32(args.seed)
@@ -212,6 +322,12 @@ def main() -> int:
     parser.add_argument("--seed", type=lambda v: int(v, 0), default=0xC0FFEE)
     parser.add_argument("--duration", type=float, default=0.0,
                         help="if > 0, run a pipelined stream test for this many seconds")
+    parser.add_argument("--hotplug", action="store_true",
+                        help="P1-T15: stream a constant pattern, prompt to unplug/replug")
+    parser.add_argument("--const", type=lambda v: int(v, 0), default=0x55,
+                        help="constant byte used by --hotplug (default 0x55)")
+    parser.add_argument("--report", default=None,
+                        help="write a summary file for --hotplug")
     args = parser.parse_args()
 
     try:

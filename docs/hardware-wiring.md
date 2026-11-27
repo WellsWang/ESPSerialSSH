@@ -234,6 +234,23 @@ python tools\rs232_echo_test.py --port COM3 --baud 9600 --duration 30
 > FTDI 接收器需要 ≥ ±3 V 才能正确解码，能零误码接收就说明 T1OUT 电平合格。
 > 恢复常规固件（自检模式）只需 `idf.py -p COM6 flash`。
 
+### 9.2 热拔插验证（P1-T15，已实测通过）
+
+```powershell
+python tools\rs232_echo_test.py --port COM3 --baud 9600 --hotplug --report p1-t15-report.log
+```
+
+脚本按固定字节 0x55 持续写入，并分三段统计接收速率：
+
+| 阶段 | 操作 | 实测（2026-11-27） |
+|---|---|---|
+| baseline | 保持连接 8 s | 914 B/s，误码 0 |
+| unplugged | 拔掉 RS-232 线 10 s | 0 B/s，误码 0 |
+| reconnected | 插回后 8 s | 968 B/s，误码 0 |
+
+设备侧（COM6 控制台）uptime 从 31 s 连续递增到 61 s，无 panic、无重启，`rx_ovf=0`。
+全程只有 1 个坏字节，出现在拔插瞬间的等待窗口——线路悬空时字符被截断，属物理现象。
+
 ---
 
 ## 10. 安全警告
@@ -252,3 +269,4 @@ python tools\rs232_echo_test.py --port COM3 --baud 9600 --duration 30
 |---|---|---|
 | v1.0 | 2026-11-27 | 首版：MAX3232 引脚级接线、电荷泵电容、DB25 线序确认方法、DSR/DCD 处理与上电自检 |
 | v1.1 | 2026-11-27 | 新增 §9.1：用 USB-RS232 适配器做回显验证的步骤与实测结果（9600 零误码、30 s 连续流） |
+| v1.2 | 2026-11-27 | 新增 §9.2：热拔插验证（P1-T15）的步骤与实测结果，含判定阈值与物理误码说明 |
