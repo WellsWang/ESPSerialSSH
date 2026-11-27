@@ -332,6 +332,44 @@ wifi soak PASSED (3 cycle(s), 0 failure(s))
 bad-password test: state failed, error "wrong password or handshake timeout" -> PASS
 ```
 
+## VT100 adapter (P5)
+
+`main/vt100.c` turns arbitrary SSH output into a safe 7-bit stream for the
+Freedom 100: supported SGR attributes (bold/underline/blink/reverse) pass
+through, colours and unknown sequences are consumed, OSC/DCS/APC/PM payloads
+never reach the terminal, 8-bit C1 is translated, UTF-8 is degraded to ASCII
+with accent stripping, and box drawing becomes DEC Special Graphics. Everything
+is streaming with a fixed-size state, no screen buffer.
+
+`main/vt100_charset.c` holds the strict UTF-8 decoder (overlong, surrogate and
+truncated sequences rejected), the Latin-1 accent table and the U+2500 mapping.
+
+```c
+vt100_config_t cfg;
+vt100_default_config(&cfg);
+vt100_t vt;
+vt100_init(&vt, &cfg, uart_write, NULL);   /* uart_write is your sink */
+vt100_feed(&vt, ssh_bytes, len);
+```
+
+Behaviour highlights:
+
+| Input | Output |
+|---|---|
+| `ESC[1;4;31m` | `ESC[1;4m` (colour dropped) |
+| `ESC]0;title BEL` | nothing |
+| `ESC[?1049h` | `ESC[2J ESC[H` (configurable) |
+| `é` / `Ü` / `ß` | `e` / `U` / `ss` |
+| `─` (U+2500) | `ESC(0 q ESC(B` |
+| CJK / emoji | `?` (or dropped) |
+
+Tests (80 assertions, including a 190 kB fuzz run and an 8 MiB throughput run):
+
+```text
+[vt100-test] processed 7.9 MiB in 6.668 s (1.18 MiB/s)
+[vt100-test] 80 checks, 0 failure(s): ALL PASS
+```
+
 ## Documents
 
 - `docs/requirements.md` - requirements baseline

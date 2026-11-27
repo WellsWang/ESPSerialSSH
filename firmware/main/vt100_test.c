@@ -1,0 +1,565 @@
+/*
+ * Unit tests for the VT100 adapter (P5-T01 .. P5-T20).
+ *
+ *     cc -o test_vt100 main/vt100.c main/vt100_charset.c main/vt100_test.c -I main
+ */
+
+#include "vt100.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+static int s_checks;
+static int s_failures;
+
+static char g_out[65536];
+static size_t g_out_len;
+static size_t g_out_total;
+
+static vt100_t g_vt;
+
+static void sink(void *ctx, const char *data, size_t len)
+{
+    (void)ctx;
+    g_out_total += len;
+    if (g_out_len + len < sizeof(g_out)) {
+        memcpy(g_out + g_out_len, data, len);
+        g_out_len += len;
+    }
+}
+
+static void check(bool condition, const char *name)
+{
+    s_checks++;
+    if (!condition) {
+        s_failures++;
+        printf("  FAIL %s\n", name);
+    }
+}
+
+static void begin_group(const char *name)
+{
+    printf("[vt100-test] %s\n", name);
+}
+
+static void end_group(const char *id, int failures_before)
+{
+    printf("[vt100-test] %s: %s\n", id,
+           (s_failures - failures_before) == 0 ? "PASS" : "FAIL");
+}
+
+static void setup(const vt100_config_t *cfg)
+{
+    g_out_len = 0;
+    g_out_total = 0;
+    g_out[0] = '\0';
+    vt100_init(&g_vt, cfg, sink, NULL);
+}
+
+static const char *run_n(const void *data, size_t len)
+{
+    g_out_len = 0;
+    g_out[0] = '\0';
+    vt100_feed(&g_vt, data, len);
+    vt100_flush(&g_vt);
+    g_out[g_out_len] = '\0';
+    return g_out;
+}
+
+static const char *run(const char *text)
+{
+    return run_n(text, strlen(text));
+}
+
+static bool out_is(const char *text)
+{
+    return strcmp(g_out, text) == 0;
+}
+
+static bool out_has_8bit(void)
+{
+    for (size_t i = 0; i < g_out_len; i++) {
+        if ((unsigned char)g_out[i] >= 0x80) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* -------------------------------------------------------------------------- */
+
+static void test_ascii(void)
+{
+    int before = s_failures;
+    begin_group("P5-T01 plain ASCII passes through");
+
+    setup(NULL);
+    check(strcmp(run("hello world"), "hello world") == 0, "text unchanged");
+    check(strcmp(run("a\r\nb"), "a\r\nb") == 0, "CRLF not doubled");
+    check(strcmp(run("tab\there"), "tab\there") == 0, "tab kept");
+    check(strcmp(run(""), "") == 0, "empty input");
+
+    end_group("P5-T01", before);
+}
+
+static void test_utf8(void)
+{
+    int before = s_failures;
+    begin_group("P5-T02 UTF-8 sequences are converted");
+
+    setup(NULL);
+    check(strcmp(run("\xC3\xA9"), "e") == 0, "2-byte e-acute becomes e");
+    check(strcmp(run("\xE2\x82\xAC"), "?") == 0, "3-byte euro becomes ?");
+    check(strcmp(run("\xF0\x9F\x98\x80"), "?") == 0, "4-byte emoji becomes ?");
+
+    vt100_stats_t stats;
+    vt100_get_stats(&g_vt, &stats);
+    check(stats.invalid_utf8 >= 2, "unmappable code points are counted");
+
+    end_group("P5-T02", before);
+}
+
+static void test_invalid_utf8(void)
+{
+    int before = s_failures;
+    begin_group("P5-T03 invalid or truncated UTF-8");
+
+    setup(NULL);
+    vt100_stats_t stats;
+
+    check(strcmp(run_n("\xC3" "A", 2), "?A") == 0,
+          "bad continuation is replaced and the byte is replayed");
+    vt100_get_stats(&g_vt, &stats);
+    check(stats.invalid_utf8 == 1, "one invalid sequence counted");
+
+    check(strcmp(run_n("\xFF", 1), "?") == 0, "stray 0xFF becomes ?");
+
+    setup(NULL);
+    check(strcmp(run_n("\xE4\xB8", 2), "?") == 0,
+          "truncated sequence becomes ? on flush");
+
+    setup(NULL);
+    check(strcmp(run_n("\xA0\xA0", 2), "??") == 0,
+          "stray continuation-like bytes are replaced");
+
+    /* C1 bytes are control codes, not text: they are consumed, not printed. */
+    setup(NULL);
+    const char c1[] = { 'a', (char)0x85, 'b', '\0' };
+    check(strcmp(run(c1), "ab") == 0, "unused C1 controls are dropped");
+
+    end_group("P5-T03", before);
+}
+
+static void test_accents(void)
+{
+    int before = s_failures;
+    begin_group("P5-T04 Latin-1 accents are stripped");
+
+    setup(NULL);
+    check(strcmp(run("\xC3\xA9\xC3\xBC\xC3\xB1"), "eun") == 0, "e u n");
+    check(strcmp(run("\xC3\x9C"), "U") == 0, "U-umlaut becomes U");
+    check(strcmp(run("\xC3\x9F"), "ss") == 0, "sharp s becomes ss");
+    check(strcmp(run("\xC3\xA6"), "ae") == 0, "ae ligature becomes ae");
+
+    end_group("P5-T04", before);
+}
+
+static void test_wide_chars(void)
+{
+    int before = s_failures;
+    begin_group("P5-T05 CJK and emoji never emit 8-bit bytes");
+
+    setup(NULL);
+    run("\xE4\xB8\xAD\xE6\x96\x87"); /* two CJK characters */
+    check(!out_has_8bit(), "no byte above 0x7F");
+    check(g_out_len == 2, "one replacement per character");
+
+    setup(NULL);
+    run("\xF0\x9F\x98\x80\xF0\x9F\x91\x8D");
+    check(!out_has_8bit(), "emoji produce no 8-bit bytes");
+    check(g_out_len == 2, "one replacement per emoji");
+
+    end_group("P5-T05", before);
+}
+
+static void test_dec_graphics(void)
+{
+    int before = s_failures;
+    begin_group("P5-T06 box drawing maps to DEC Special Graphics");
+
+    setup(NULL);
+    run("\xE2\x94\x80"); /* U+2500 */
+    check(strcmp(g_out, "\x1b(0q\x1b(B") == 0, "horizontal line becomes q");
+
+    setup(NULL);
+    run("\xE2\x94\x82"); /* U+2502 */
+    check(strcmp(g_out, "\x1b(0x\x1b(B") == 0, "vertical line becomes x");
+
+    setup(NULL);
+    run("\xE2\x94\x8C\xE2\x94\x90\xE2\x94\x94\xE2\x94\x98");
+    check(strcmp(g_out, "\x1b(0l\x1b(B\x1b(0k\x1b(B\x1b(0m\x1b(B\x1b(0j\x1b(B") == 0,
+          "corners map to l k m j");
+
+    /* Once G0 is already the graphics set, no switch is emitted. */
+    setup(NULL);
+    run("\x1b(0");
+    g_out_len = 0;
+    run("\xE2\x94\x80");
+    check(strcmp(g_out, "q") == 0, "no redundant charset switch");
+
+    end_group("P5-T06", before);
+}
+
+static void test_sgr(void)
+{
+    int before = s_failures;
+    begin_group("P5-T07 supported SGR attributes pass through");
+
+    setup(NULL);
+    check(strcmp(run("\x1b[1m"), "\x1b[1m") == 0, "bold kept");
+    check(strcmp(run("\x1b[4m"), "\x1b[4m") == 0, "underline kept");
+    check(strcmp(run("\x1b[7m"), "\x1b[7m") == 0, "reverse kept");
+    check(strcmp(run("\x1b[1;4;31m"), "\x1b[1;4m") == 0,
+          "colour stripped from a mixed sequence");
+    check(strcmp(run("\x1b[0m"), "\x1b[0m") == 0, "reset kept");
+    check(strcmp(run("\x1b[m"), "\x1b[0m") == 0, "empty SGR is a reset");
+
+    end_group("P5-T07", before);
+}
+
+static void test_colors(void)
+{
+    int before = s_failures;
+    begin_group("P5-T08 colour sequences are consumed");
+
+    setup(NULL);
+    check(strcmp(run("\x1b[31m"), "") == 0, "basic colour");
+    check(strcmp(run("\x1b[90m"), "") == 0, "bright colour");
+    check(strcmp(run("\x1b[38;5;196m"), "") == 0, "256 colour");
+    check(strcmp(run("\x1b[38;2;10;20;30m"), "") == 0, "true colour");
+    check(strcmp(run("\x1b[48;5;17m"), "") == 0, "background 256 colour");
+    check(strcmp(run("x"), "x") == 0, "text after colours still flows");
+
+    vt100_stats_t stats;
+    vt100_get_stats(&g_vt, &stats);
+    check(stats.color_dropped >= 5, "dropped colours are counted");
+
+    end_group("P5-T08", before);
+}
+
+static void test_osc(void)
+{
+    int before = s_failures;
+    begin_group("P5-T09 OSC payloads are consumed");
+
+    setup(NULL);
+    check(strcmp(run("\x1b]0;window title\x07ok"), "ok") == 0,
+          "title terminated by BEL");
+    check(strcmp(run("\x1b]8;;http://example.com\x1b\\link\x1b]8;;\x1b\\"), "link") == 0,
+          "hyperlink text survives, payload does not");
+    check(strcmp(run("\x1b]52;c;Y2xpcGJvYXJk\x07ok"), "ok") == 0,
+          "OSC 52 is not executed");
+
+    end_group("P5-T09", before);
+}
+
+static void test_strings(void)
+{
+    int before = s_failures;
+    begin_group("P5-T10 DCS / APC / PM are consumed");
+
+    setup(NULL);
+    check(strcmp(run("\x1bP1$r0m\x1b\\ok"), "ok") == 0, "DCS");
+    check(strcmp(run("\x1b_Gi=1,a=p\x1b\\ok"), "ok") == 0, "APC");
+    check(strcmp(run("\x1b^private\x1b\\ok"), "ok") == 0, "PM");
+
+    end_group("P5-T10", before);
+}
+
+static void test_ui_sequences(void)
+{
+    int before = s_failures;
+    begin_group("P5-T11 mouse / focus / paste / cursor style ignored");
+
+    setup(NULL);
+    check(strcmp(run("\x1b[?1000h\x1b[?1004h\x1b[?2004hok"), "ok") == 0,
+          "mouse, focus and paste modes dropped");
+    check(strcmp(run("\x1b[2 qok"), "ok") == 0, "cursor style dropped");
+    check(strcmp(run("\x1b[?25lok"), "ok") == 0, "cursor visibility dropped");
+
+    end_group("P5-T11", before);
+}
+
+static void test_c1(void)
+{
+    int before = s_failures;
+    begin_group("P5-T12 8-bit C1 becomes the 7-bit form");
+
+    setup(NULL);
+    const char csi[] = { (char)0x9B, '1', 'm', '\0' };
+    check(strcmp(run(csi), "\x1b[1m") == 0, "0x9B starts a CSI");
+
+    setup(NULL);
+    const char stray[] = { 'a', (char)0x9C, 'b', '\0' };
+    check(strcmp(run(stray), "ab") == 0, "stray ST is dropped");
+
+    end_group("P5-T12", before);
+}
+
+static void test_alt_screen(void)
+{
+    int before = s_failures;
+    begin_group("P5-T13 alternate screen is consumed");
+
+    setup(NULL);
+    check(strcmp(run("\x1b[?1049h"), "\x1b[2J\x1b[H") == 0,
+          "entering the alternate screen clears");
+    check(strcmp(run("\x1b[?1049l"), "\x1b[2J\x1b[H") == 0,
+          "leaving it clears too");
+    check(strcmp(run("\x1b[?47hok"), "\x1b[2J\x1b[Hok") == 0, "mode 47 as well");
+
+    vt100_config_t cfg;
+    vt100_default_config(&cfg);
+    cfg.clear_on_alt_screen = false;
+    setup(&cfg);
+    check(strcmp(run("\x1b[?1049h"), "") == 0, "clearing can be disabled");
+
+    end_group("P5-T13", before);
+}
+
+static void test_newline(void)
+{
+    int before = s_failures;
+    begin_group("P5-T14 newline modes");
+
+    vt100_config_t cfg;
+    vt100_default_config(&cfg);
+
+    cfg.newline = VT100_NEWLINE_RAW;
+    setup(&cfg);
+    check(strcmp(run("a\nb"), "a\nb") == 0, "raw keeps LF");
+
+    cfg.newline = VT100_NEWLINE_LF_TO_CRLF;
+    setup(&cfg);
+    check(strcmp(run("a\nb"), "a\r\nb") == 0, "LF becomes CRLF");
+    check(strcmp(run("a\r\nb"), "a\r\nb") == 0, "existing CRLF is not doubled");
+
+    cfg.newline = VT100_NEWLINE_AUTO;
+    setup(&cfg);
+    check(strcmp(run("a\nb"), "a\r\nb") == 0, "auto adds CR after text");
+    check(strcmp(run("a\r\nb"), "a\r\nb") == 0, "auto avoids doubling");
+
+    end_group("P5-T14", before);
+}
+
+static void test_backspace(void)
+{
+    int before = s_failures;
+    begin_group("P5-T15 backspace mapping");
+
+    vt100_config_t cfg;
+    vt100_default_config(&cfg);
+
+    cfg.backspace = VT100_BS_RAW;
+    setup(&cfg);
+    check(strcmp(run_n("a\x08", 2), "a\x08") == 0, "raw keeps BS");
+    check(strcmp(run_n("a\x7F", 2), "a\x7F") == 0, "raw keeps DEL");
+
+    cfg.backspace = VT100_BS_DEL_TO_BS;
+    setup(&cfg);
+    check(strcmp(run_n("a\x7F", 2), "a\x08") == 0, "DEL becomes BS");
+
+    cfg.backspace = VT100_BS_BS_TO_DEL;
+    setup(&cfg);
+    check(strcmp(run_n("a\x08", 2), "a\x7F") == 0, "BS becomes DEL");
+
+    end_group("P5-T15", before);
+}
+
+static void test_seven_bit(void)
+{
+    int before = s_failures;
+    begin_group("P5-T16 7-bit output mode");
+
+    vt100_config_t cfg;
+    vt100_default_config(&cfg);
+    cfg.seven_bit = true;
+    cfg.utf8 = VT100_UTF8_RAW; /* must still degrade */
+    setup(&cfg);
+
+    run("\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
+    check(!out_has_8bit(), "raw fallback still yields 7-bit output");
+
+    /* Every byte from 0x80 to 0xFF must never come out raw. */
+    unsigned char all[256];
+    for (int i = 0; i < 256; i++) {
+        all[i] = (unsigned char)i;
+    }
+    setup(&cfg);
+    run_n(all, sizeof(all));
+    check(!out_has_8bit(), "no 8-bit byte survives any input byte");
+
+    end_group("P5-T16", before);
+}
+
+static void test_overlong(void)
+{
+    int before = s_failures;
+    begin_group("P5-T17 oversized sequences are dropped, not looped");
+
+    setup(NULL);
+    char csi[600];
+    csi[0] = 0x1B;
+    csi[1] = '[';
+    memset(csi + 2, '1', sizeof(csi) - 3);
+    csi[sizeof(csi) - 1] = 'm';
+    check(strcmp(run_n(csi, sizeof(csi)), "") == 0, "long CSI produces nothing");
+    vt100_stats_t stats;
+    vt100_get_stats(&g_vt, &stats);
+    check(stats.sequence_overflow >= 1, "overflow counted");
+    check(strcmp(run("ok"), "ok") == 0, "parser recovers");
+
+    setup(NULL);
+    char osc[600];
+    osc[0] = 0x1B;
+    osc[1] = ']';
+    memset(osc + 2, 'a', sizeof(osc) - 3);
+    osc[sizeof(osc) - 1] = 0x07;
+    check(strcmp(run_n(osc, sizeof(osc)), "") == 0, "long OSC produces nothing");
+    vt100_get_stats(&g_vt, &stats);
+    check(stats.sequence_overflow >= 1, "OSC overflow counted");
+    check(strcmp(run("ok"), "ok") == 0, "parser recovers after OSC");
+
+    end_group("P5-T17", before);
+}
+
+static void test_fuzz(void)
+{
+    int before = s_failures;
+    begin_group("P5-T18 random input never crashes");
+
+    setup(NULL);
+
+    uint32_t rng = 0x12345678u;
+    unsigned char chunk[97];
+    size_t total = 0;
+
+    for (int round = 0; round < 4000; round++) {
+        size_t len = 1 + (rng % sizeof(chunk));
+        for (size_t i = 0; i < len; i++) {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            chunk[i] = (unsigned char)(rng >> 11);
+        }
+        vt100_feed(&g_vt, chunk, len);
+        total += len;
+        if (round % 100 == 0) {
+            vt100_flush(&g_vt);
+        }
+    }
+    vt100_flush(&g_vt);
+
+    vt100_stats_t stats;
+    vt100_get_stats(&g_vt, &stats);
+    check(total >= 100000, "at least 100k bytes fed");
+    check(stats.bytes_in == total, "every byte was accounted for");
+    check(g_out_total <= total * 8 + 64, "output stays proportional to input");
+
+    end_group("P5-T18", before);
+}
+
+static void test_passthrough_queries(void)
+{
+    int before = s_failures;
+    begin_group("P5-T20 DA / DSR queries pass through");
+
+    setup(NULL);
+    check(strcmp(run("\x1b[c"), "\x1b[c") == 0, "primary DA");
+    check(strcmp(run("\x1b[5n"), "\x1b[5n") == 0, "device status report");
+    check(strcmp(run("\x1b[2J\x1b[H"), "\x1b[2J\x1b[H") == 0,
+          "erase and cursor home");
+
+    end_group("P5-T20", before);
+}
+
+static void test_throughput(void)
+{
+    int before = s_failures;
+    begin_group("P5-T19 streaming throughput");
+
+    /* Typical mixed traffic: text, SGR, cursor moves, UTF-8. */
+    char chunk[4096];
+    size_t pos = 0;
+    const char *parts[] = {
+        "user@host:~$ ls -la\r\n",
+        "\x1b[1;34mdirectory\x1b[0m\r\n",
+        "total 48\r\n",
+        "\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\r\n",
+        "\x1b[38;5;208mwarning\x1b[0m\r\n",
+    };
+
+    while (pos < sizeof(chunk) - 64) {
+        const char *part = parts[pos % 5];
+        size_t len = strlen(part);
+        memcpy(chunk + pos, part, len);
+        pos += len;
+    }
+
+    setup(NULL);
+    clock_t start = clock();
+    const int rounds = 2048; /* 8 MiB */
+    for (int i = 0; i < rounds; i++) {
+        vt100_feed(&g_vt, chunk, pos);
+    }
+    clock_t elapsed = clock() - start;
+    double seconds = (double)elapsed / CLOCKS_PER_SEC;
+    double mib = (double)pos * rounds / (1024.0 * 1024.0);
+    double rate = seconds > 0.0 ? mib / seconds : 0.0;
+
+    printf("[vt100-test] processed %.1f MiB in %.3f s (%.2f MiB/s)\n", mib,
+           seconds, rate);
+
+    vt100_stats_t stats;
+    vt100_get_stats(&g_vt, &stats);
+    check(stats.bytes_in == (uint32_t)(pos * rounds), "all bytes counted");
+    check(mib > 0.0, "workload ran");
+    /* 9600 baud is 0.001 MB/s, so anything above 1 MiB/s is plenty. */
+    check(seconds <= 0.0 || rate > 1.0, "throughput is far above the UART rate");
+
+    end_group("P5-T19", before);
+}
+
+int vt100_test_run(void)
+{
+    s_checks = 0;
+    s_failures = 0;
+
+    printf("[vt100-test] starting\n");
+
+    test_ascii();
+    test_utf8();
+    test_invalid_utf8();
+    test_accents();
+    test_wide_chars();
+    test_dec_graphics();
+    test_sgr();
+    test_colors();
+    test_osc();
+    test_strings();
+    test_ui_sequences();
+    test_c1();
+    test_alt_screen();
+    test_newline();
+    test_backspace();
+    test_seven_bit();
+    test_overlong();
+    test_fuzz();
+    test_passthrough_queries();
+    test_throughput();
+
+    printf("[vt100-test] %d checks, %d failure(s): %s\n", s_checks, s_failures,
+           s_failures == 0 ? "ALL PASS" : "FAILED");
+    return s_failures;
+}

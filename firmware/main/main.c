@@ -16,6 +16,7 @@
 #include "config.h"
 #include "config_store.h"
 #include "menu.h"
+#include "vt100.h"
 #include "wifi_manager.h"
 #include "wifi_util.h"
 #include "esp_chip_info.h"
@@ -294,8 +295,9 @@ void app_main(void)
 #if CONFIG_ESPSERIALSSH_MENU_SELFTEST
     int menu_failures = menu_test_run();
     int wifi_failures = wifi_test_run();
-    ESP_LOGI(TAG, "menu self-test: %d failure(s), wifi: %d failure(s)",
-             menu_failures, wifi_failures);
+    int vt100_failures = vt100_test_run();
+    ESP_LOGI(TAG, "self-test: menu %d, wifi %d, vt100 %d failure(s)",
+             menu_failures, wifi_failures, vt100_failures);
 #endif
 
 #if CONFIG_ESPSERIALSSH_UART_SOAK

@@ -12,6 +12,8 @@ set(srcs
     "menu_port.c"
     "wifi_util.c"
     "wifi_manager.c"
+    "vt100.c"
+    "vt100_charset.c"
 )
 
 # The test files pull in NVS and FreeRTOS, so only build them when the matching
@@ -22,7 +24,7 @@ if(CONFIG_ESPSERIALSSH_CONFIG_SELFTEST)
 endif()
 
 if(CONFIG_ESPSERIALSSH_MENU_SELFTEST)
-    list(APPEND srcs "menu_test.c" "wifi_test.c")
+    list(APPEND srcs "menu_test.c" "wifi_test.c" "vt100_test.c")
 endif()
 
 idf_component_register(SRCS ${srcs} INCLUDE_DIRS ".")

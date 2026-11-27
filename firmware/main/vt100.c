@@ -1,0 +1,703 @@
+#include "vt100.h"
+
+#include <string.h>
+
+void vt100_default_config(vt100_config_t *cfg)
+{
+    cfg->newline = VT100_NEWLINE_LF_TO_CRLF;
+    cfg->backspace = VT100_BS_RAW;
+    cfg->utf8 = VT100_UTF8_REPLACE;
+    cfg->seven_bit = true;
+    cfg->clear_on_alt_screen = true;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Output                                                                     */
+/* -------------------------------------------------------------------------- */
+
+static void flush_out(vt100_t *vt)
+{
+    if (vt->out_len == 0) {
+        return;
+    }
+    if (vt->write != NULL) {
+        vt->write(vt->ctx, vt->out, vt->out_len);
+    }
+    vt->stats.bytes_out += (uint32_t)vt->out_len;
+    vt->out_len = 0;
+}
+
+static void put(vt100_t *vt, char c)
+{
+    if (vt->out_len >= sizeof(vt->out)) {
+        flush_out(vt);
+    }
+    vt->out[vt->out_len++] = c;
+    vt->last_char = c;
+}
+
+static void put_str(vt100_t *vt, const char *text)
+{
+    while (*text != '\0') {
+        put(vt, *text++);
+    }
+}
+
+static void put_raw(vt100_t *vt, const char *data, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        put(vt, data[i]);
+    }
+}
+
+static void put_uint(vt100_t *vt, unsigned value)
+{
+    char digits[11];
+    int count = 0;
+    if (value == 0) {
+        put(vt, '0');
+        return;
+    }
+    while (value > 0 && count < (int)sizeof(digits)) {
+        digits[count++] = (char)('0' + (value % 10));
+        value /= 10;
+    }
+    while (count > 0) {
+        put(vt, digits[--count]);
+    }
+}
+
+static size_t utf8_encode(uint32_t cp, char out[4])
+{
+    if (cp < 0x80) {
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800) {
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        out[0] = (char)(0xE0 | (cp >> 12));
+        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    out[0] = (char)(0xF0 | (cp >> 18));
+    out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    out[3] = (char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Text and character set                                                     */
+/* -------------------------------------------------------------------------- */
+
+static void newline(vt100_t *vt)
+{
+    if (vt->cfg.newline == VT100_NEWLINE_RAW) {
+        put(vt, '\n');
+        return;
+    }
+    /* LF_TO_CRLF and AUTO both avoid doubling an existing CR. */
+    if (vt->last_char != '\r') {
+        put(vt, '\r');
+    }
+    put(vt, '\n');
+}
+
+static void emit_invalid(vt100_t *vt)
+{
+    vt->stats.invalid_utf8++;
+    if (vt->cfg.utf8 != VT100_UTF8_DROP) {
+        put(vt, '?');
+    }
+}
+
+static void emit_fallback(vt100_t *vt, uint32_t cp)
+{
+    switch (vt->cfg.utf8) {
+    case VT100_UTF8_DROP:
+        vt->stats.invalid_utf8++;
+        return;
+    case VT100_UTF8_RAW:
+        if (!vt->cfg.seven_bit) {
+            char bytes[4];
+            size_t len = utf8_encode(cp, bytes);
+            put_raw(vt, bytes, len);
+            return;
+        }
+        /* 7-bit output cannot carry UTF-8. */
+        vt->stats.invalid_utf8++;
+        put(vt, '?');
+        return;
+    case VT100_UTF8_REPLACE:
+    default:
+        vt->stats.invalid_utf8++;
+        put(vt, '?');
+        return;
+    }
+}
+
+static void handle_codepoint(vt100_t *vt, uint32_t cp)
+{
+    if (cp < 0x80) {
+        put(vt, (char)cp);
+        return;
+    }
+
+    /* Combining marks would break column alignment on a cell terminal. */
+    if (cp >= 0x0300 && cp <= 0x036F) {
+        vt->stats.invalid_utf8++;
+        return;
+    }
+
+    const char *accent = charset_strip_accent(cp);
+    if (accent != NULL) {
+        put_str(vt, accent);
+        return;
+    }
+
+    char dec = charset_dec_graphic(cp);
+    if (dec != 0) {
+        if (!vt->g0_graphics) {
+            put_str(vt, "\x1b(0");
+            put(vt, dec);
+            put_str(vt, "\x1b(B");
+        } else {
+            put(vt, dec);
+        }
+        return;
+    }
+
+    emit_fallback(vt, cp);
+}
+
+static void handle_c0(vt100_t *vt, uint8_t byte)
+{
+    switch (byte) {
+    case 0x07: /* BEL */
+        put(vt, '\a');
+        break;
+    case 0x08: /* BS */
+        put(vt, vt->cfg.backspace == VT100_BS_BS_TO_DEL ? 0x7F : 0x08);
+        break;
+    case 0x09: /* HT */
+        put(vt, '\t');
+        break;
+    case 0x0A: /* LF */
+    case 0x0B: /* VT */
+    case 0x0C: /* FF */
+        newline(vt);
+        break;
+    case 0x0D: /* CR */
+        put(vt, '\r');
+        break;
+    case 0x0E: /* SO */
+    case 0x0F: /* SI */
+        put(vt, (char)byte);
+        break;
+    default:
+        vt->stats.controls_dropped++;
+        break;
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* SGR                                                                        */
+/* -------------------------------------------------------------------------- */
+
+static int parse_params(const char *params, size_t len, int *values, int max)
+{
+    int count = 0;
+    int value = 0;
+    bool seen = false;
+
+    for (size_t i = 0; i < len; i++) {
+        char c = params[i];
+        if (c >= '0' && c <= '9') {
+            value = value * 10 + (c - '0');
+            if (value > 100000) {
+                value = 100000;
+            }
+            seen = true;
+        } else if (c == ';' || c == ':') {
+            if (count < max) {
+                values[count++] = seen ? value : 0;
+            }
+            value = 0;
+            seen = false;
+        } else {
+            /* Intermediates or private markers do not belong in SGR. */
+            return -1;
+        }
+    }
+    if (count < max) {
+        values[count++] = seen ? value : 0;
+    }
+    return count;
+}
+
+static bool sgr_supported(int value)
+{
+    switch (value) {
+    case 0:  /* reset */
+    case 1:  /* bold */
+    case 4:  /* underline */
+    case 5:  /* blink */
+    case 7:  /* reverse */
+    case 22: /* normal intensity */
+    case 24: /* underline off */
+    case 25: /* blink off */
+    case 27: /* reverse off */
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void handle_sgr(vt100_t *vt)
+{
+    int values[24];
+    int count = parse_params(vt->params, vt->params_len, values, 24);
+    if (count < 0) {
+        vt->stats.dropped_sequences++;
+        return;
+    }
+
+    int keep[24];
+    int keep_count = 0;
+
+    for (int i = 0; i < count; i++) {
+        int value = values[i];
+
+        if (value == 38 || value == 48) { /* extended colour */
+            vt->stats.color_dropped++;
+            if (i + 1 < count) {
+                if (values[i + 1] == 5) {
+                    i += 2;
+                } else if (values[i + 1] == 2) {
+                    i += 4;
+                } else {
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if ((value >= 30 && value <= 37) || value == 39 ||
+            (value >= 40 && value <= 47) || value == 49 ||
+            (value >= 90 && value <= 97) || (value >= 100 && value <= 107)) {
+            vt->stats.color_dropped++;
+            continue;
+        }
+        if (sgr_supported(value)) {
+            if (keep_count < 24) {
+                keep[keep_count++] = value;
+            }
+        } else {
+            vt->stats.dropped_sequences++;
+        }
+    }
+
+    if (keep_count == 0) {
+        if (count == 1 && values[0] == 0) {
+            put_str(vt, "\x1b[0m");
+        }
+        return;
+    }
+
+    put_str(vt, "\x1b[");
+    for (int i = 0; i < keep_count; i++) {
+        if (i > 0) {
+            put(vt, ';');
+        }
+        put_uint(vt, (unsigned)keep[i]);
+    }
+    put(vt, 'm');
+}
+
+/* -------------------------------------------------------------------------- */
+/* Modes, sequences                                                           */
+/* -------------------------------------------------------------------------- */
+
+static void pass_through(vt100_t *vt, char final)
+{
+    put_str(vt, "\x1b[");
+    put_raw(vt, vt->params, vt->params_len);
+    put(vt, final);
+}
+
+static void handle_mode(vt100_t *vt, char final)
+{
+    bool private_mode = vt->params_len > 0 && vt->params[0] == '?';
+    int values[12];
+    int count = parse_params(private_mode ? vt->params + 1 : vt->params,
+                             private_mode ? vt->params_len - 1 : vt->params_len,
+                             values, 12);
+    if (count <= 0) {
+        vt->stats.dropped_sequences++;
+        return;
+    }
+
+    if (private_mode) {
+        for (int i = 0; i < count; i++) {
+            int value = values[i];
+            if (value == 1049 || value == 1047 || value == 47) {
+                vt->stats.alt_screen_switches++;
+                if (vt->cfg.clear_on_alt_screen) {
+                    put_str(vt, "\x1b[2J\x1b[H");
+                }
+                return;
+            }
+        }
+        vt->stats.dropped_sequences++;
+        return;
+    }
+
+    /* Insert mode (4) and line feed/new line mode (20) are VT100 features. */
+    for (int i = 0; i < count; i++) {
+        if (values[i] != 4 && values[i] != 20) {
+            vt->stats.dropped_sequences++;
+            return;
+        }
+    }
+    pass_through(vt, final);
+}
+
+static bool csi_passthrough_final(char final)
+{
+    switch (final) {
+    case 'A': case 'B': case 'C': case 'D': case 'E': case 'F': case 'G':
+    case 'H': case 'J': case 'K': case 'L': case 'M': case 'P': case 'S':
+    case 'T': case 'X': case 'Z': case '`': case 'a': case 'd': case 'e':
+    case 'f': case 'g': case 'r': case 's': case 'u':
+        return true;
+    case 'c': /* DA */
+    case 'n': /* DSR */
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void csi_dispatch(vt100_t *vt, char final)
+{
+    if (vt->params_overflow) {
+        vt->stats.sequence_overflow++;
+        return;
+    }
+
+    switch (final) {
+    case 'm':
+        handle_sgr(vt);
+        break;
+    case 'h':
+    case 'l':
+        handle_mode(vt, final);
+        break;
+    default:
+        if (csi_passthrough_final(final)) {
+            pass_through(vt, final);
+        } else {
+            vt->stats.dropped_sequences++;
+        }
+        break;
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* String payloads (OSC / DCS / APC / PM)                                     */
+/* -------------------------------------------------------------------------- */
+
+static void string_begin(vt100_t *vt, vt100_state_t state)
+{
+    vt->state = state;
+    vt->string_len = 0;
+    vt->string_overflow = false;
+}
+
+static void string_end(vt100_t *vt)
+{
+    if (vt->string_overflow) {
+        vt->stats.sequence_overflow++;
+    }
+    vt->state = VT100_STATE_GROUND;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Feed                                                                       */
+/* -------------------------------------------------------------------------- */
+
+static void ground_byte(vt100_t *vt, uint8_t byte);
+
+static void esc_byte(vt100_t *vt, uint8_t byte)
+{
+    switch (byte) {
+    case '[':
+        vt->state = VT100_STATE_CSI;
+        vt->params_len = 0;
+        vt->params_overflow = false;
+        break;
+    case ']':
+        string_begin(vt, VT100_STATE_OSC);
+        break;
+    case 'P': /* DCS */
+    case 'X': /* SOS */
+    case '^': /* PM */
+    case '_': /* APC */
+        string_begin(vt, VT100_STATE_STRING);
+        break;
+    case '(':
+        vt->state = VT100_STATE_ESC_CHARSET;
+        vt->charset_g1 = false;
+        break;
+    case ')':
+        vt->state = VT100_STATE_ESC_CHARSET;
+        vt->charset_g1 = true;
+        break;
+    case '#':
+        vt->state = VT100_STATE_ESC_HASH;
+        break;
+    case 0x1B:
+        break; /* stay in ESC state */
+    case '7': case '8': case 'D': case 'E': case 'M': case 'H':
+    case '=': case '>': case 'c':
+        put(vt, 0x1B);
+        put(vt, (char)byte);
+        vt->state = VT100_STATE_GROUND;
+        break;
+    default:
+        vt->stats.dropped_sequences++;
+        vt->state = VT100_STATE_GROUND;
+        break;
+    }
+}
+
+static void charset_byte(vt100_t *vt, uint8_t byte)
+{
+    if (byte == '0' || byte == 'B') {
+        if (!vt->charset_g1) {
+            vt->g0_graphics = (byte == '0');
+        }
+        put(vt, 0x1B);
+        put(vt, vt->charset_g1 ? ')' : '(');
+        put(vt, (char)byte);
+    } else {
+        vt->stats.dropped_sequences++;
+    }
+    vt->state = VT100_STATE_GROUND;
+}
+
+static void csi_byte(vt100_t *vt, uint8_t byte)
+{
+    if (byte >= 0x30 && byte <= 0x3F) {
+        if (vt->params_len < sizeof(vt->params) - 1) {
+            vt->params[vt->params_len++] = (char)byte;
+        } else {
+            vt->params_overflow = true;
+        }
+        return;
+    }
+
+    if (byte >= 0x20 && byte <= 0x2F) {
+        if (vt->params_len < sizeof(vt->params) - 1) {
+            vt->params[vt->params_len++] = (char)byte;
+        } else {
+            vt->params_overflow = true;
+        }
+        return;
+    }
+
+    if (byte >= 0x40 && byte <= 0x7E) {
+        csi_dispatch(vt, (char)byte);
+        vt->state = VT100_STATE_GROUND;
+        return;
+    }
+
+    /* Anything else aborts the sequence. */
+    vt->stats.dropped_sequences++;
+    vt->state = VT100_STATE_GROUND;
+}
+
+static void string_byte(vt100_t *vt, uint8_t byte)
+{
+    if (byte == 0x1B) {
+        vt->state = VT100_STATE_STRING_ESC;
+        return;
+    }
+    if (byte == 0x9C) { /* 8-bit ST */
+        string_end(vt);
+        return;
+    }
+    if (vt->state == VT100_STATE_OSC && byte == 0x07) { /* BEL terminates OSC */
+        string_end(vt);
+        return;
+    }
+
+    if (vt->string_len < VT100_SEQUENCE_LIMIT) {
+        vt->string_len++;
+    } else if (!vt->string_overflow) {
+        vt->string_overflow = true;
+    }
+}
+
+static void utf8_byte(vt100_t *vt, uint8_t byte)
+{
+    uint32_t cp = 0;
+    int result = utf8_decode_push(&vt->utf8_dec, byte, &cp);
+    if (result == 1) {
+        handle_codepoint(vt, cp);
+    } else if (result < 0) {
+        emit_invalid(vt);
+        if (vt->utf8_dec.has_replay) {
+            uint8_t replay = vt->utf8_dec.replay;
+            vt->utf8_dec.has_replay = false;
+            /* The byte was consumed by the failed sequence: process it again. */
+            if (replay == 0x1B) {
+                vt->state = VT100_STATE_ESC;
+            } else if (replay < 0x20) {
+                handle_c0(vt, replay);
+            } else if (replay == 0x7F) {
+                put(vt, vt->cfg.backspace == VT100_BS_DEL_TO_BS ? 0x08 : 0x7F);
+            } else {
+                put(vt, (char)replay);
+            }
+        }
+    }
+}
+
+static void ground_byte(vt100_t *vt, uint8_t byte)
+{
+    if (byte == 0x1B) {
+        vt->state = VT100_STATE_ESC;
+        return;
+    }
+
+    /* A sequence in progress consumes whatever comes next, even ASCII: that is
+     * how a truncated sequence followed by text is detected. */
+    if (vt->utf8_dec.len > 0) {
+        utf8_byte(vt, byte);
+        return;
+    }
+
+    if (byte >= 0x80) {
+        /* 8-bit C1 sequences are recognised only when no UTF-8 sequence is in
+         * progress: 0x80..0x9F are also valid continuation bytes. */
+        switch (byte) {
+        case 0x9B:
+            vt->state = VT100_STATE_CSI;
+            vt->params_len = 0;
+            vt->params_overflow = false;
+            return;
+        case 0x9D:
+            string_begin(vt, VT100_STATE_OSC);
+            return;
+        case 0x90:
+            string_begin(vt, VT100_STATE_STRING);
+            return;
+        case 0x9C:
+            return; /* stray ST */
+        default:
+            break;
+        }
+
+        if (byte <= 0x9F) { /* other C1 controls */
+            vt->stats.controls_dropped++;
+            return;
+        }
+
+        utf8_byte(vt, byte);
+        return;
+    }
+
+    if (byte < 0x20) {
+        handle_c0(vt, byte);
+        return;
+    }
+    if (byte == 0x7F) {
+        put(vt, vt->cfg.backspace == VT100_BS_DEL_TO_BS ? 0x08 : 0x7F);
+        return;
+    }
+    put(vt, (char)byte);
+}
+
+void vt100_feed(vt100_t *vt, const void *data, size_t len)
+{
+    const uint8_t *bytes = (const uint8_t *)data;
+
+    vt->stats.bytes_in += (uint32_t)len;
+
+    for (size_t i = 0; i < len; i++) {
+        uint8_t byte = bytes[i];
+
+        switch (vt->state) {
+        case VT100_STATE_GROUND:
+            ground_byte(vt, byte);
+            break;
+        case VT100_STATE_ESC:
+            esc_byte(vt, byte);
+            break;
+        case VT100_STATE_ESC_CHARSET:
+            charset_byte(vt, byte);
+            break;
+        case VT100_STATE_ESC_HASH:
+            vt->stats.dropped_sequences++;
+            vt->state = VT100_STATE_GROUND;
+            break;
+        case VT100_STATE_CSI:
+            csi_byte(vt, byte);
+            break;
+        case VT100_STATE_OSC:
+        case VT100_STATE_STRING:
+            string_byte(vt, byte);
+            break;
+        case VT100_STATE_STRING_ESC:
+            if (byte == '\\') {
+                string_end(vt);
+            } else {
+                /* Not a terminator: end the payload and process the byte. */
+                string_end(vt);
+                ground_byte(vt, byte);
+            }
+            break;
+        default:
+            vt->state = VT100_STATE_GROUND;
+            break;
+        }
+    }
+
+    flush_out(vt);
+}
+
+void vt100_flush(vt100_t *vt)
+{
+    if (utf8_decoder_pending(&vt->utf8_dec)) {
+        utf8_decoder_reset(&vt->utf8_dec);
+        emit_invalid(vt);
+    }
+    flush_out(vt);
+}
+
+void vt100_init(vt100_t *vt, const vt100_config_t *cfg, vt100_write_fn write,
+                void *ctx)
+{
+    memset(vt, 0, sizeof(*vt));
+    if (cfg != NULL) {
+        vt->cfg = *cfg;
+    } else {
+        vt100_default_config(&vt->cfg);
+    }
+    vt->write = write;
+    vt->ctx = ctx;
+    vt->state = VT100_STATE_GROUND;
+    utf8_decoder_reset(&vt->utf8_dec);
+}
+
+void vt100_get_stats(const vt100_t *vt, vt100_stats_t *out)
+{
+    if (out != NULL) {
+        *out = vt->stats;
+    }
+}
