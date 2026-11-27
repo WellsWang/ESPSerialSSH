@@ -199,6 +199,7 @@ static const menu_item_t ssh_items[] = {
     ITEM_UINT("Keepalive (s)", ssh.keepalive_sec, 2, 0, 300),
     ITEM_UINT("Timeout (s)", ssh.connect_timeout_sec, 2, 5, 60),
     ITEM_ENUM("Host key", ssh.host_key_policy, 1, hostkey_names, NULL, 3),
+    ITEM_ACTION("Test connection", MENU_ACTION_SSH_TEST),
 };
 
 static const menu_item_t serial_items[] = {
@@ -1080,6 +1081,24 @@ static bool activate_item(menu_t *menu, uint32_t now_ms)
             menu->scan_request = true;
             clear_status(menu);
             return true;
+        case MENU_ACTION_SSH_TEST: {
+            char status[128];
+            status[0] = '\0';
+            bool ok = false;
+            if (menu->ssh_test_cb != NULL) {
+                ok = menu->ssh_test_cb(&menu->draft, status, sizeof(status),
+                                       menu->cb_ctx);
+            } else {
+                snprintf(status, sizeof(status), "SSH test is not available");
+            }
+            if (ok && status[0] == '\0') {
+                snprintf(status, sizeof(status), "SSH test passed");
+            }
+            snprintf(menu->status, sizeof(menu->status), "%s%.*s",
+                     ok ? "" : "Error: ", (int)(sizeof(menu->status) - 8),
+                     status);
+            return true;
+        }
         case MENU_ACTION_REBOOT:
             if (menu->reboot_cb != NULL) {
                 set_status(menu, "Rebooting...");

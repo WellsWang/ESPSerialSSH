@@ -87,6 +87,7 @@ typedef enum {
     MENU_ACTION_CONNECT,
     MENU_ACTION_REBOOT,
     MENU_ACTION_SCAN,
+    MENU_ACTION_SSH_TEST,
 } menu_action_t;
 
 /* Read-only diagnostics fields, selected by `offset` on MENU_ITEM_INFO. */
@@ -191,6 +192,8 @@ typedef struct {
     bool (*save_cb)(const app_config_t *cfg, void *ctx);
     bool (*reset_cb)(void *ctx);
     bool (*reboot_cb)(void *ctx);
+    bool (*ssh_test_cb)(const app_config_t *cfg, char *status, size_t cap,
+                        void *ctx);
     void *cb_ctx;
 } menu_t;
 

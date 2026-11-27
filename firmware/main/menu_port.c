@@ -19,6 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "terminal_uart.h"
+#include "ssh_client.h"
 #include "wifi_manager.h"
 
 #define TAG "menu_port"
@@ -121,6 +122,34 @@ static bool reboot_cb(void *ctx)
     ESP_LOGW(TAG, "reboot requested from the menu");
     vTaskDelay(pdMS_TO_TICKS(300));
     esp_restart();
+    return true;
+}
+
+static bool ssh_test_cb(const app_config_t *cfg, char *status, size_t cap,
+                        void *ctx)
+{
+    (void)ctx;
+    ssh_result_t result;
+    char output[192];
+    size_t out_len = 0;
+
+    ESP_LOGI(TAG, "SSH test requested: %s@%s:%u", cfg->ssh.username,
+             cfg->ssh.host, (unsigned)cfg->ssh.port);
+
+    ssh_err_t err = ssh_client_test(cfg, &result, output, sizeof(output),
+                                    &out_len);
+    if (err != SSH_OK) {
+        snprintf(status, cap, "%s", result.message[0] ? result.message
+                                                      : ssh_err_text(err));
+        return false;
+    }
+
+    char *newline = strchr(output, '\n');
+    if (newline != NULL) {
+        *newline = '\0';
+    }
+    snprintf(status, cap, "OK in %u ms: %s", (unsigned)result.elapsed_ms,
+             output);
     return true;
 }
 
@@ -235,6 +264,7 @@ static void run_menu_session(void)
     s_menu.save_cb = save_cb;
     s_menu.reset_cb = reset_cb;
     s_menu.reboot_cb = reboot_cb;
+    s_menu.ssh_test_cb = ssh_test_cb;
     fill_diagnostics(&s_menu);
 
     if (!configured) {
@@ -306,6 +336,7 @@ static void menu_task(void *arg)
 void menu_start(app_config_t *live_config)
 {
     s_live_config = live_config;
+    ssh_client_init();
 
     BaseType_t ok = xTaskCreate(menu_task, "menu", 6144, NULL, 6, NULL);
     if (ok != pdPASS) {

@@ -16,6 +16,10 @@
 #include "config.h"
 #include "config_store.h"
 #include "menu.h"
+#include "ssh_client.h"
+#include "ssh_selftest.h"
+#include "ssh_client.h"
+#include "ssh_util.h"
 #include "vt100.h"
 #include "wifi_manager.h"
 #include "wifi_util.h"
@@ -287,6 +291,12 @@ void app_main(void)
     }
 #endif
 
+    ssh_client_init();
+
+#if CONFIG_ESPSERIALSSH_SSH_SELFTEST
+    ssh_selftest_start(&cfg);
+#endif
+
 #if CONFIG_ESPSERIALSSH_CONFIG_SELFTEST
     int failures = config_test_run();
     ESP_LOGI(TAG, "config self-test: %d failure(s)", failures);
@@ -296,8 +306,9 @@ void app_main(void)
     int menu_failures = menu_test_run();
     int wifi_failures = wifi_test_run();
     int vt100_failures = vt100_test_run();
-    ESP_LOGI(TAG, "self-test: menu %d, wifi %d, vt100 %d failure(s)",
-             menu_failures, wifi_failures, vt100_failures);
+    int ssh_failures = ssh_test_run();
+    ESP_LOGI(TAG, "self-test: menu %d, wifi %d, vt100 %d, ssh %d failure(s)",
+             menu_failures, wifi_failures, vt100_failures, ssh_failures);
 #endif
 
 #if CONFIG_ESPSERIALSSH_UART_SOAK

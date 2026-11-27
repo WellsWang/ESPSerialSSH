@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 项目名称 | ESPSerialSSH |
-| 文档版本 | v1.12 |
+| 文档版本 | v1.13 |
 | 文档日期 | 2026-11-04 |
 | 文档状态 | 基线已确认 |
 | 文档类型 | 测试计划（分阶段验证） |
@@ -786,7 +786,47 @@ E (27209) wifi: not retrying: wrong password or handshake timeout
 | P6-T14 | I | P1 | 密码错误后再次手动连接 | 可重新尝试，不崩溃 |
 | P6-T15 | I | P1 | 连续 50 次连接/断开 | 无资源泄漏，heap 回到基线附近 |
 
-**退出：** 密码认证、TOFU、不匹配阻断、超时/错误路径全部通过。
+**执行记录（2026-11-27，目标 `wells@192.168.1.41:22`，Ubuntu Server + OpenSSH，`sdkconfig.sshtest`）：**
+
+| 用例 | 结果 | 实测值 / 说明 |
+|---|---|---|
+| P6-T01 | 通过 | TCP 连接 192.168.1.41:22 成功（非阻塞 connect + select，超时 15 s） |
+| P6-T02 | 通过 | 握手成功：`kex=ecdh-sha2-nistp256 crypt=chacha20-poly1305@openssh.com mac=hmac-sha2-256 hostkey=ecdsa-sha2-nistp256` |
+| P6-T03 | 通过 | 首次连接保存 TOFU 指纹 `SHA256:B4ikfrR1Wb9WgMZDv8z0qWeoqcDouV500G2kEYAqhOM=`（ecdsa-sha2-nistp256），再次连接为 match |
+| P6-T04 | 通过 | 把存储值替换为伪造指纹后连接：`host key changed, connection blocked`，并显示新旧指纹 |
+| P6-T05 | 通过 | 密码认证成功（`session ready in 843 ms`） |
+| P6-T06 | 通过 | 错误密码：`authentication failed`（先试 password 再试 keyboard-interactive），不重试 |
+| P6-T07 | 通过 | 执行 `uptime`：exit=0，输出 `23:14:34 up 146 days, 6:14, 2 users, load average: 0.00, 0.00, 0.00` |
+| P6-T08 | 通过 | `no-such-host.invalid`：`cannot resolve the host name`，立即失败 |
+| P6-T09 | 通过 | `192.0.2.1`：15,003 ms 后 `connection timed out`（配置上限 15 s） |
+| P6-T10 | 通过 | 菜单与配置中均无旧算法兼容开关，仅使用现代算法 |
+| P6-T11 | 部分通过 | keepalive 已配置（`keepalive_sec`=30），空闲保持需长会话，留到 P7 |
+| P6-T12 | 待验证 | 服务器重启后的检测属于会话阶段（P7） |
+| P6-T13 | 部分通过 | 服务器提供 ecdsa-sha2-nistp256 主机密钥；ed25519/rsa 需要改服务器配置另测 |
+| P6-T14 | 通过 | 错误密码失败后紧接着的正常连接成功，无崩溃 |
+| P6-T15 | 通过 | 50 次连接/认证/执行/断开：0 失败，内部堆 205 → 198 KB（−6.4 KB，约 127 B/次，在 16 KB 容差内） |
+
+```text
+I (5272) ssh: handshake ok: kex=ecdh-sha2-nistp256 crypt=chacha20-poly1305@openssh.com mac=hmac-sha2-256 hostkey=ecdsa-sha2-nistp256
+I (5274) ssh: host key matches the stored fingerprint
+I (5358) ssh: password authentication succeeded
+I (5403) ssh: uptime exit=0:  23:14:34 up 146 days,  6:14,  2 users,  load average: 0.00, 0.00, 0.00
+W (8466) ssh: password auth failed (-18), trying keyboard-interactive
+I (8485) ssh_test: wrong password: PASS
+I (23498) ssh_test: unreachable host: PASS (connection timed out after 15003 ms)
+I (24242) ssh_test: changed host key: PASS (got host key changed, connection blocked)
+I (69948) ssh_test: ssh self-test PASSED (0 failure(s))
+```
+
+> 说明：
+> - P6-03 的非阻塞握手实现为「非阻塞 connect + select + socket/会话超时」，而不是完整的事件驱动状态机；
+>   交互式会话的事件循环在 P7 实现。
+> - 主机密钥按 `host:port|类型|SHA256` 存入 NVS 的 `hostkeys` 命名空间，恢复出厂会一并清除。
+> - 密码只在认证时使用，日志、菜单、状态行都不显示明文。
+> - 算法集合由服务器与 libssh2 协商决定，未启用任何旧算法兼容项（P6-09）。
+
+**退出：** 能完成密码认证并执行远程命令；主机密钥 TOFU/不匹配阻断可用；超时与错误路径清晰；
+连续 50 次连接无泄漏。
 
 ---
 
@@ -1086,3 +1126,4 @@ ESP-IDF 版本：
 | v1.10 | 2026-11-27 | 回填 P3 执行记录：菜单单元测试 101 项通过，COM3 实机验收 12 项全部通过；记录两处联调修复 |
 | v1.11 | 2026-11-27 | 回填 P4 执行记录：扫描/连接/DHCP/状态显示/断线重连/错误密码全部实测通过，静态 IP 与隐藏 SSID 待复测 |
 | v1.12 | 2026-11-27 | 回填 P5 执行记录：VT100 适配层 80 项断言全通过，1.18 MiB/s；记录 C1 误吞续字节与序列重放两个修复 |
+| v1.13 | 2026-11-27 | 回填 P6 执行记录：对真实 OpenSSH 服务器完成握手/TOFU/认证/uptime，错误密码、DNS、超时、指纹变更均正确阻断，50 次循环通过 |

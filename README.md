@@ -370,6 +370,46 @@ Tests (80 assertions, including a 190 kB fuzz run and an 8 MiB throughput run):
 [vt100-test] 80 checks, 0 failure(s): ALL PASS
 ```
 
+## SSH client (P6)
+
+`main/ssh_client.c` wraps libssh2: DNS + non-blocking TCP connect with a
+timeout, handshake, SHA256 host-key verification with TOFU storage in NVS
+(`hostkeys` namespace), password authentication with a keyboard-interactive
+fallback, command execution (stdout+stderr, exit code), keepalive configuration
+and error mapping. `main/ssh_util.c` holds the testable pieces (base64,
+fingerprint format, TOFU decision, error text).
+
+Menu: `2) SSH -> 9) Test connection` opens a session, runs `uptime` and shows
+the result in the status line.
+
+Verified against `wells@192.168.1.41` (Ubuntu Server, OpenSSH):
+
+```text
+ssh: handshake ok: kex=ecdh-sha2-nistp256 crypt=chacha20-poly1305@openssh.com mac=hmac-sha2-256 hostkey=ecdsa-sha2-nistp256
+ssh: host key matches the stored fingerprint
+ssh: password authentication succeeded
+ssh: session ready in 843 ms
+ssh: uptime exit=0:  23:14:34 up 146 days,  6:14,  2 users,  load average: 0.00, 0.00, 0.00
+```
+
+Failure paths behave the same way: wrong password stops immediately, an unknown
+host fails DNS resolution, an unreachable address times out after the configured
+15 s, and a changed host key blocks the connection while showing both
+fingerprints.
+
+Automated integration test (50 connect/disconnect cycles included):
+
+```powershell
+idf.py -B build-sshtest -DSDKCONFIG=build-sshtest/sdkconfig `
+        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.sshtest' build
+idf.py -B build-sshtest -p COM6 flash
+```
+
+```text
+ssh_test: ssh self-test PASSED (0 failure(s))
+ssh_test: 50 connect cycles: 0 failure(s), heap 205 -> 198 KB (delta 6376)
+```
+
 ## Documents
 
 - `docs/requirements.md` - requirements baseline

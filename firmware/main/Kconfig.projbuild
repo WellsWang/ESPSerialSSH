@@ -52,6 +52,21 @@ config ESPSERIALSSH_WIFI
       Initialise the Wi-Fi driver and connect to the configured SSID at boot.
       Disable for pure serial/loopback testing.
 
+config ESPSERIALSSH_SSH_SELFTEST
+    bool "Run the SSH integration self-test at boot"
+    default n
+    help
+      After Wi-Fi connects, exercises the whole SSH flow against the configured
+      server: handshake, TOFU host key, password auth, uptime, wrong password,
+      DNS failure, timeout, host key mismatch and repeated connect cycles.
+      Requires host/user/password in the saved configuration.
+
+config ESPSERIALSSH_SSH_SELFTEST_CYCLES
+    int "SSH self-test connect cycles"
+    depends on ESPSERIALSSH_SSH_SELFTEST
+    default 50
+    range 1 200
+
 config ESPSERIALSSH_WIFI_SOAK
     bool "Run a Wi-Fi disconnect/reconnect soak at boot"
     default n

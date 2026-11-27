@@ -1,0 +1,17 @@
+# SSH integration self-test (P6-T01 .. P6-T15).
+#
+# Build with:
+#   idf.py -B build-sshtest -DSDKCONFIG=build-sshtest/sdkconfig \
+#           -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.sshtest" build
+#   idf.py -B build-sshtest -p COM6 flash
+#
+# Uses the SSH host/user/password already stored in NVS. Scenarios: connect +
+# uptime, wrong password, unknown host, unreachable host, changed host key and
+# CONFIG_ESPSERIALSSH_SSH_SELFTEST_CYCLES connect/disconnect cycles.
+
+CONFIG_ESPSERIALSSH_UART_SELFTEST=n
+CONFIG_ESPSERIALSSH_UART_SOAK=n
+CONFIG_ESPSERIALSSH_UART_MENU=n
+CONFIG_ESPSERIALSSH_SSH_SELFTEST=y
+CONFIG_ESPSERIALSSH_SSH_SELFTEST_CYCLES=50
+CONFIG_ESPSERIALSSH_WIFI=y
