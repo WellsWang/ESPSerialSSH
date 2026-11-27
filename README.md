@@ -127,8 +127,17 @@ idf.py -B build-soak -p COM6 flash
 python ..\tools\serial_capture.py --port COM6 --seconds 1230 --output soak-full.log
 ```
 
-Still pending hardware: MAX3232 / RS-232 levels, the physical button and the
-on-board LED pin.
+Button and status LED (2026-11-27):
+
+- Button on GPIO4 (active low): short press, 10 s long press and hold-at-boot
+  are all recognised; each one logs an event.
+- The on-board WS2812 is on **GPIO48** on this board (GPIO38 stays dark).
+  A red/green/blue sweep runs at boot, then the idle pattern is a blue slow
+  blink; short press flashes green, long press flashes red, hold-at-boot shows
+  solid yellow.
+
+Still pending hardware: MAX3232 / RS-232 levels (P1-T12/T13/T14) and the
+"unplug the terminal while streaming" case (P1-T15).
 
 Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
 
@@ -138,7 +147,9 @@ Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
 | `ESPSERIALSSH_UART_RX_GPIO` | 18 | UART1 RX |
 | `ESPSERIALSSH_UART_BAUD` | 9600 | Default baud rate |
 | `ESPSERIALSSH_BUTTON_GPIO` | 4 | Configuration button |
+| `ESPSERIALSSH_LED_GPIO` | 48 | WS2812 status LED (-1 disables) |
 | `ESPSERIALSSH_UART_SELFTEST` | y | Run loopback self-test at boot |
+| `ESPSERIALSSH_UART_SOAK` | n | Run the sustained soak test at boot |
 
 Disable `UART_SELFTEST` to get echo mode, which echoes every byte received on
 UART1 back to the sender.

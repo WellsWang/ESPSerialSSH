@@ -26,6 +26,15 @@ config ESPSERIALSSH_BUTTON_GPIO
       Active-low button with internal pull-up. Short press logs UART statistics
       during P1.
 
+config ESPSERIALSSH_LED_GPIO
+    int "Status LED GPIO (WS2812 data)"
+    default 48
+    range -1 48
+    help
+      Data pin of the on-board addressable RGB LED. ESP32-S3-DevKitC-1 v1.0
+      uses GPIO48, v1.1 uses GPIO38. Verified on this board: GPIO48. If the
+      LED stays dark, try the other pin. Set to -1 to disable the LED.
+
 config ESPSERIALSSH_UART_SELFTEST
     bool "Run TTL loopback self-test at boot"
     default y

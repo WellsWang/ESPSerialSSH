@@ -105,3 +105,19 @@ esp_err_t board_button_init(int gpio, board_button_callback_t callback, void *co
     ESP_LOGI(TAG, "button ready on GPIO%d (active low)", gpio);
     return ESP_OK;
 }
+
+bool board_button_is_held(int gpio, uint32_t ms)
+{
+    if (gpio < 0 || gpio_get_level(gpio) != 0) {
+        return false;
+    }
+
+    int64_t start = now_ms();
+    while ((now_ms() - start) < (int64_t)ms) {
+        if (gpio_get_level(gpio) != 0) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(BUTTON_POLL_MS));
+    }
+    return true;
+}

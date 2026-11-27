@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 项目名称 | ESPSerialSSH |
-| 文档版本 | v1.5 |
+| 文档版本 | v1.6 |
 | 文档日期 | 2026-11-04 |
 | 文档状态 | 基线已确认 |
 | 文档类型 | 测试计划（分阶段验证） |
@@ -432,8 +432,8 @@ sudo systemctl restart ssh
 | P1-T08 | 通过 | 115200 连续 600 s：11,130 B/s（96.6% 理论值，目标 ≥11,000 B/s） |
 | P1-T09 | 通过 | 9600 连续 600 s：950 B/s（99.0% 理论值，目标 ≥900 B/s） |
 | P1-T06/T07 | 不适用 | 本期终端无流控，P2 可选 |
-| P1-T10 | 阻塞 | 按键 GPIO4 已实现消抖，需实物按键验证 |
-| P1-T11 | 阻塞 | 板载 LED 引脚未确认（GPIO48 vs GPIO38） |
+| P1-T10 | 通过 | 短按/长按/上电按住三种事件均正确识别（2026-11-27 实测） |
+| P1-T11 | 通过 | 板载 WS2812 在 **GPIO48**；开机红绿蓝自检 + 蓝慢闪/绿快闪/红快闪/黄常亮全部符合定义 |
 | P1-T12/T13/T14 | 阻塞 | 需 MAX3232 模块、USB-RS232 适配器和万用表 |
 | P1-T15 | 部分通过 | RX 悬空时固件不崩溃、不阻塞（自检自动回退内部回环即为该路径的验证） |
 | P1-T16 | 通过 | 自检结束统计 `rx_ovf=0 tx_drop=0 fifo=0`；溢出计数路径已实现 |
@@ -463,7 +463,29 @@ self-test PASSED (external loopback); rx=6144 tx=6144 rx_ovf=0 tx_drop=0 frame=0
 
 > 外部回环确认 GPIO17/18 引脚、UART1 收发通路和 4 KB 环形缓冲在 9600～115200 全速率下工作正常。内部回环结果见 2026-11-04 记录，两者数值一致（±5 B/s），说明 GPIO 引脚本身未引入额外错误。
 
-**退出：** 9600/115200 回环与吞吐通过，无流控下的反压/溢出路径有记录。
+**按键与 LED 结果（2026-11-27，P1-T10 / P1-T11）：**
+
+| 动作 | 日志 | LED 现象 | 结果 |
+|---|---|---|---|
+| 上电 | `board_led: WS2812 status LED ready on GPIO48` | 红 0.4 s → 绿 0.4 s → 蓝 0.4 s → 蓝慢闪 | 通过 |
+| 短按（0.2–0.5 s） | `espserialssh: button: short press` | 绿快闪约 0.9 s → 蓝慢闪 | 通过 |
+| 长按 10 s | `board_button: long press detected` + `button: long press` | 红快闪约 2 s → 蓝慢闪 | 通过 |
+| 按住 + RST | `button held at boot: menu request (menu arrives in P3)` | 彩灯自检 → 黄常亮 2 s → 蓝慢闪 | 通过 |
+
+```text
+I (2196) board_led: WS2812 status LED ready on GPIO48
+I (2196) board_button: button ready on GPIO4 (active low)
+I (61496) espserialssh: button: short press
+W (75097) board_button: long press detected
+W (75097) espserialssh: button: long press (factory reset arrives in P8)
+W (4206) espserialssh: button held at boot: menu request (menu arrives in P3)
+```
+
+> 板载 RGB LED 实测在 **GPIO48**（DevKitC-1 v1.0 引脚），GPIO38 无输出，Kconfig 默认值已改为 48。
+> 开机彩灯自检（红/绿/蓝各 0.4 s）用于确认数据引脚与三个颜色通道，耗时约 1.2 s，日志中 `board_led` 初始化时间戳因此晚于其他模块约 1.4 s。
+> 长按与上电按住目前只验证「事件被识别 + LED 提示」，真正的恢复出厂确认与菜单进入分别在 P8、P3 实现。
+
+**退出：** 9600/115200 回环与吞吐通过，无流控下的反压/溢出路径有记录；按键三种事件与 LED 四种状态符合定义。
 
 ---
 
@@ -873,3 +895,4 @@ ESP-IDF 版本：
 | v1.3 | 2026-11-04 | 回填 P1 执行记录：内部回环 9600～115200 8N1 与 9600 7E1 全部通过；标注外部回环、RS-232、按键、LED 为硬件阻塞项 |
 | v1.4 | 2026-11-26 | 回填 P1 外部回环执行记录：GPIO17↔GPIO18 六项全部通过，错误计数全 0；P1-T01/T04/T05 转为通过 |
 | v1.5 | 2026-11-26 | 回填 P1 持续吞吐：soak 600 s/阶段零失配，P1-T02/T03/T08/T09 转为通过；修正 115200 吞吐目标为 ≥11,000 B/s（理论值 95%） |
+| v1.6 | 2026-11-27 | 回填 P1 按键与 LED：P1-T10/T11 转为通过；确认板载 WS2812 在 GPIO48，记录开机彩灯自检与四种状态实测 |

@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "board_button.h"
+#include "board_led.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
@@ -81,9 +82,11 @@ static void button_callback(board_button_event_t event, void *context)
     (void)context;
     if (event == BOARD_BUTTON_SHORT_PRESS) {
         ESP_LOGI(TAG, "button: short press");
+        board_led_set_state(BOARD_LED_ACTIVITY);
         log_uart_stats();
     } else {
         ESP_LOGW(TAG, "button: long press (factory reset arrives in P8)");
+        board_led_set_state(BOARD_LED_ERROR);
     }
 }
 
@@ -120,8 +123,21 @@ void app_main(void)
     };
 
     ESP_ERROR_CHECK(terminal_uart_init(&config));
+
+    esp_err_t led_err = board_led_init(CONFIG_ESPSERIALSSH_LED_GPIO);
+    if (led_err != ESP_OK) {
+        ESP_LOGW(TAG, "status LED unavailable: %s", esp_err_to_name(led_err));
+    }
+
     ESP_ERROR_CHECK(board_button_init(CONFIG_ESPSERIALSSH_BUTTON_GPIO,
                                       button_callback, NULL));
+
+    if (board_button_is_held(CONFIG_ESPSERIALSSH_BUTTON_GPIO, 2000)) {
+        ESP_LOGW(TAG, "button held at boot: menu request (menu arrives in P3)");
+        board_led_set_state(BOARD_LED_MENU);
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        board_led_set_state(BOARD_LED_IDLE);
+    }
 
 #if CONFIG_ESPSERIALSSH_UART_SOAK
     static const int soak_bauds[] = {9600, 115200};
