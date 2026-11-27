@@ -209,6 +209,51 @@ def save_name(ser: serial.Serial, screen: Screen, name: str) -> None:
     show("after save", screen)
 
 
+def read_until_gone(ser: serial.Serial, screen: Screen, needle: str,
+                    timeout: float = 30.0) -> bool:
+    """Read until `needle` no longer appears on screen (e.g. 'Scanning')."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        data = ser.read(4096)
+        if data:
+            screen.feed(data)
+            continue
+        text = "\n".join("".join(row) for row in screen.text)
+        if needle not in text:
+            time.sleep(0.3)
+            tail = ser.read(8192)
+            if tail:
+                screen.feed(tail)
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def scan(ser: serial.Serial, screen: Screen) -> None:
+    send(ser, "CTRL_L")
+    read_quiet(ser, screen)
+    send(ser, "1")          # Network
+    send(ser, "ENTER")
+    read_quiet(ser, screen)
+
+    # "Scan networks" is item 11, so walk down to it.
+    for _ in range(10):
+        send(ser, "DOWN")
+    read_quiet(ser, screen)
+    send(ser, "ENTER")
+
+    # A scan quiets down for several seconds, so a plain quiet-window read
+    # would return while the screen still says "Scanning".
+    if not read_until_gone(ser, screen, "Scanning", timeout=30.0):
+        print("[probe] scan did not finish within 30 s")
+    show("scan results", screen)
+
+    send(ser, "ESC")
+    read_quiet(ser, screen)
+    send(ser, "ESC")
+    read_quiet(ser, screen)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
@@ -216,6 +261,8 @@ def main() -> int:
     parser.add_argument("--tour", action="store_true", help="screenshot every page")
     parser.add_argument("--save-name", default=None,
                         help="rename the device through the menu and save")
+    parser.add_argument("--scan", action="store_true",
+                        help="open the scan screen and print the result list")
     args = parser.parse_args()
 
     with serial.Serial(args.port, args.baud, timeout=0.05,
@@ -230,6 +277,8 @@ def main() -> int:
 
         if args.tour:
             tour(ser, screen)
+        if args.scan:
+            scan(ser, screen)
         if args.save_name:
             save_name(ser, screen, args.save_name)
 

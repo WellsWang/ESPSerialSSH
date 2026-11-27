@@ -1,0 +1,16 @@
+# Wi-Fi recovery soak (P4-T06 / P4-T12).
+#
+# Build with:
+#   idf.py -B build-wifisoak -DSDKCONFIG=build-wifisoak/sdkconfig \
+#           -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.wifisoak" build
+#   idf.py -B build-wifisoak -p COM6 flash
+#
+# Cycles: connect, force a disconnect, wait for the automatic reconnect, and log
+# how long it took. Uses the SSID/password already stored in NVS.
+
+CONFIG_ESPSERIALSSH_UART_SELFTEST=n
+CONFIG_ESPSERIALSSH_UART_SOAK=n
+CONFIG_ESPSERIALSSH_UART_MENU=n
+CONFIG_ESPSERIALSSH_WIFI_SOAK=y
+CONFIG_ESPSERIALSSH_WIFI_SOAK_CYCLES=3
+CONFIG_ESPSERIALSSH_WIFI_BAD_PASSWORD_TEST=y

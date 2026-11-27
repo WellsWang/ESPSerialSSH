@@ -19,6 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "terminal_uart.h"
+#include "wifi_manager.h"
 
 #define TAG "menu_port"
 
@@ -144,8 +145,18 @@ static void fill_diagnostics(menu_t *menu)
 
     menu->diag.slot = config_store_last_slot();
     menu->diag.configured = config_is_configured(&menu->saved);
-    snprintf(menu->diag.version, sizeof(menu->diag.version), "P3 / IDF %s",
+    snprintf(menu->diag.version, sizeof(menu->diag.version), "P4 / IDF %s",
              esp_get_idf_version());
+
+    wifi_status_t wifi;
+    wifi_manager_get_status(&wifi);
+    snprintf(menu->wifi.state, sizeof(menu->wifi.state), "%s",
+             wifi_state_name(wifi.state));
+    snprintf(menu->wifi.ip, sizeof(menu->wifi.ip), "%s", wifi.ip);
+    snprintf(menu->wifi.gateway, sizeof(menu->wifi.gateway), "%s", wifi.gateway);
+    menu->wifi.rssi = wifi.rssi;
+    menu->wifi.reconnects = wifi.reconnects;
+    snprintf(menu->wifi.error, sizeof(menu->wifi.error), "%s", wifi.last_error);
 }
 
 static void draw(bool force_full)
@@ -187,6 +198,35 @@ static void clear_screen(void)
 /* Menu session                                                               */
 /* -------------------------------------------------------------------------- */
 
+/* Drain scan results into the menu once the driver reports completion. */
+static void poll_scan(void)
+{
+    if (s_menu.state != MENU_STATE_SCAN) {
+        return;
+    }
+
+    if (s_menu.scan_request) {
+        s_menu.scan_request = false;
+        s_menu.scan.scanning = true;
+        wifi_manager_scan_start();
+        return;
+    }
+
+    if (!s_menu.scan.scanning) {
+        return;
+    }
+
+    int total = wifi_manager_scan_get(s_menu.scan.entries, MENU_SCAN_MAX);
+    if (total < 0) {
+        return; /* still scanning */
+    }
+
+    s_menu.scan.count = total > MENU_SCAN_MAX ? MENU_SCAN_MAX : total;
+    s_menu.scan.selected = 0;
+    s_menu.scan.scanning = false;
+    draw(false);
+}
+
 static void run_menu_session(void)
 {
     bool configured = config_is_configured(s_live_config);
@@ -216,6 +256,7 @@ static void run_menu_session(void)
         if (key != MENU_KEY_NONE && menu_handle_key(&s_menu, key, now_ms())) {
             draw(false);
         }
+        poll_scan();
         if (menu_tick(&s_menu, now_ms())) {
             draw(false);
         }
@@ -227,8 +268,15 @@ static void run_menu_session(void)
     clear_screen();
 
     /* Persist whatever the menu ended up with so the rest of the firmware sees
-     * the same values. */
+     * the same values, and hand new Wi-Fi settings to the manager. */
+    bool wifi_changed = memcmp(&s_live_config->wifi, &s_menu.saved.wifi,
+                               sizeof(cfg_wifi_t)) != 0;
     *s_live_config = s_menu.saved;
+
+    if (wifi_changed) {
+        ESP_LOGI(TAG, "Wi-Fi settings changed, applying them");
+        wifi_manager_apply(s_live_config);
+    }
 
     s_open = false;
     board_led_set_state(BOARD_LED_IDLE);

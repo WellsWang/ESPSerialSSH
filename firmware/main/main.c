@@ -16,6 +16,8 @@
 #include "config.h"
 #include "config_store.h"
 #include "menu.h"
+#include "wifi_manager.h"
+#include "wifi_util.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
@@ -159,6 +161,90 @@ static void echo_task(void *arg)
 }
 #endif
 
+#if CONFIG_ESPSERIALSSH_WIFI_SOAK
+/* P4-T06/T12: drop the link on purpose and measure the automatic recovery. */
+static bool wifi_wait_state(wifi_state_t wanted, uint32_t timeout_ms,
+                            wifi_status_t *out)
+{
+    uint32_t waited = 0;
+    wifi_status_t status;
+    while (waited <= timeout_ms) {
+        wifi_manager_get_status(&status);
+        if (status.state == wanted) {
+            if (out != NULL) {
+                *out = status;
+            }
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(250));
+        waited += 250;
+    }
+    if (out != NULL) {
+        *out = status;
+    }
+    return false;
+}
+
+static void wifi_soak_task(void *arg)
+{
+    const app_config_t *cfg = (const app_config_t *)arg;
+    int failures = 0;
+    wifi_status_t status;
+
+    for (int cycle = 1; cycle <= CONFIG_ESPSERIALSSH_WIFI_SOAK_CYCLES; cycle++) {
+        if (!wifi_wait_state(WIFI_STATE_CONNECTED, 60000, &status)) {
+            ESP_LOGE(TAG, "wifi soak %d: never connected (%s)", cycle,
+                     status.last_error);
+            failures++;
+            continue;
+        }
+        ESP_LOGI(TAG, "wifi soak %d: connected, ip %s, rssi %d", cycle,
+                 status.ip, status.rssi);
+
+        wifi_manager_disconnect();
+        ESP_LOGW(TAG, "wifi soak %d: link dropped on purpose", cycle);
+
+        int64_t start = esp_timer_get_time();
+        if (wifi_wait_state(WIFI_STATE_CONNECTED, 90000, &status)) {
+            ESP_LOGI(TAG, "wifi soak %d: recovered in %.1f s, ip %s, attempts %u",
+                     cycle, (double)(esp_timer_get_time() - start) / 1000000.0,
+                     status.ip, (unsigned)status.attempt);
+        } else {
+            ESP_LOGE(TAG, "wifi soak %d: no recovery within 90 s (%s)", cycle,
+                     status.last_error);
+            failures++;
+        }
+    }
+
+    ESP_LOGI(TAG, "wifi soak %s (%d cycle(s), %d failure(s))",
+             failures == 0 ? "PASSED" : "FAILED",
+             CONFIG_ESPSERIALSSH_WIFI_SOAK_CYCLES, failures);
+
+#if CONFIG_ESPSERIALSSH_WIFI_BAD_PASSWORD_TEST
+    if (cfg->wifi.password[0] != '\0') {
+        app_config_t bad = *cfg;
+        bad.wifi.password[0] = (bad.wifi.password[0] == 'z') ? 'y' : 'z';
+
+        ESP_LOGW(TAG, "bad-password test: applying a corrupted password");
+        wifi_manager_apply(&bad);
+        bool failed = wifi_wait_state(WIFI_STATE_FAILED, 40000, &status);
+        ESP_LOGI(TAG, "bad-password test: state %s, error \"%s\" -> %s",
+                 wifi_state_name(status.state), status.last_error,
+                 (failed && status.last_error[0] != '\0') ? "PASS" : "FAIL");
+
+        ESP_LOGI(TAG, "bad-password test: restoring the saved credentials");
+        wifi_manager_apply(cfg);
+        bool back = wifi_wait_state(WIFI_STATE_CONNECTED, 40000, &status);
+        ESP_LOGI(TAG, "bad-password test: restored -> %s", back ? "PASS" : "FAIL");
+    } else {
+        ESP_LOGW(TAG, "bad-password test skipped: the network is open");
+    }
+#endif
+
+    vTaskDelete(NULL);
+}
+#endif
+
 void app_main(void)
 {
     log_board_info();
@@ -188,6 +274,18 @@ void app_main(void)
         board_led_set_state(BOARD_LED_IDLE);
     }
 
+#if CONFIG_ESPSERIALSSH_WIFI
+    esp_err_t wifi_err = wifi_manager_init();
+    if (wifi_err == ESP_OK) {
+        wifi_manager_apply(&cfg);
+#if CONFIG_ESPSERIALSSH_WIFI_SOAK
+        xTaskCreate(wifi_soak_task, "wifi_soak", 4096, &cfg, 5, NULL);
+#endif
+    } else {
+        ESP_LOGE(TAG, "Wi-Fi unavailable: %s", esp_err_to_name(wifi_err));
+    }
+#endif
+
 #if CONFIG_ESPSERIALSSH_CONFIG_SELFTEST
     int failures = config_test_run();
     ESP_LOGI(TAG, "config self-test: %d failure(s)", failures);
@@ -195,7 +293,9 @@ void app_main(void)
 
 #if CONFIG_ESPSERIALSSH_MENU_SELFTEST
     int menu_failures = menu_test_run();
-    ESP_LOGI(TAG, "menu self-test: %d failure(s)", menu_failures);
+    int wifi_failures = wifi_test_run();
+    ESP_LOGI(TAG, "menu self-test: %d failure(s), wifi: %d failure(s)",
+             menu_failures, wifi_failures);
 #endif
 
 #if CONFIG_ESPSERIALSSH_UART_SOAK

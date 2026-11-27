@@ -15,9 +15,11 @@
 #include <stdint.h>
 
 #include "config.h"
+#include "wifi_util.h"
 
 #define MENU_ROWS      24
 #define MENU_COLS_MAX  132
+#define MENU_SCAN_MAX  16
 
 /* -------------------------------------------------------------------------- */
 /* Screen buffer                                                              */
@@ -84,6 +86,7 @@ typedef enum {
     MENU_ACTION_FACTORY_RESET,
     MENU_ACTION_CONNECT,
     MENU_ACTION_REBOOT,
+    MENU_ACTION_SCAN,
 } menu_action_t;
 
 /* Read-only diagnostics fields, selected by `offset` on MENU_ITEM_INFO. */
@@ -96,6 +99,10 @@ typedef enum {
     MENU_INFO_OVF,
     MENU_INFO_SLOT,
     MENU_INFO_VERSION,
+    MENU_INFO_WIFI,
+    MENU_INFO_WIFI_IP,
+    MENU_INFO_WIFI_RSSI,
+    MENU_INFO_RECONNECTS,
 } menu_info_t;
 
 typedef struct {
@@ -126,7 +133,24 @@ typedef enum {
     MENU_STATE_PAGE,
     MENU_STATE_EDIT,
     MENU_STATE_CONFIRM,
+    MENU_STATE_SCAN,
 } menu_state_t;
+
+typedef struct {
+    wifi_scan_entry_t entries[MENU_SCAN_MAX];
+    int count;
+    int selected;
+    bool scanning;
+} menu_scan_t;
+
+typedef struct {
+    char state[16];
+    char ip[16];
+    char gateway[16];
+    int8_t rssi;
+    uint32_t reconnects;
+    char error[64];
+} menu_wifi_info_t;
 
 typedef struct {
     uint32_t uptime_s;
@@ -160,6 +184,9 @@ typedef struct {
     uint32_t last_activity_ms;
     uint32_t timeout_ms;
     menu_diag_t diag;
+    menu_wifi_info_t wifi;
+    menu_scan_t scan;
+    bool scan_request;   /* set when the menu wants a scan to start */
 
     bool (*save_cb)(const app_config_t *cfg, void *ctx);
     bool (*reset_cb)(void *ctx);

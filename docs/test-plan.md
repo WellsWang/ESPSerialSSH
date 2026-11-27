@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 |---|---|
 | 项目名称 | ESPSerialSSH |
-| 文档版本 | v1.10 |
+| 文档版本 | v1.11 |
 | 文档日期 | 2026-11-04 |
 | 文档状态 | 基线已确认 |
 | 文档类型 | 测试计划（分阶段验证） |
@@ -649,7 +649,51 @@ I (32245) espserialssh: heartbeat 1, uptime 31 s                     <- 终端�
 | P4-T11 | H | P1 | 会话期间测量延迟 | 省电关闭，延迟稳定 |
 | P4-T12 | H | P1 | 连续快速连接/断开 | 不崩溃，状态一致 |
 
-**退出：** 能扫描、连接、获取 IP、断线恢复、状态显示正确。
+**执行记录（2026-11-27，AP = WellsWifi / WPA2-PSK / ch6，DHCP）：**
+
+| 用例 | 结果 | 实测值 / 说明 |
+|---|---|---|
+| P4-T01 | 通过 | 扫描到 16 个 AP，按 RSSI 降序显示 SSID/信号/加密方式，当前网络标 `*`（弱到 −90 dBm 也列出） |
+| P4-T02 | 通过 | 连接 WellsWifi（WPA2-PSK，ch6，RSSI −71），DHCP 获得 `192.168.1.117`，网关/DNS `192.168.1.2` |
+| P4-T03 | 通过 | 故意改错密码：reason 15 → 状态 `failed`、提示 `wrong password or handshake timeout`、**不再重试**；恢复密码后重新连上 |
+| P4-T04 | 部分通过 | 扫描已设置 `show_hidden=true`，未用真实隐藏 SSID 验证 |
+| P4-T05 | 未验证 | 静态 IP 代码路径已实现（`esp_netif_set_ip_info` + DNS），为避免失联未在实机切换 |
+| P4-T06 | 通过 | 3 轮强制断线：5 s 退避后 6.5 / 6.2 / 6.3 s 恢复；另有一轮首次重连失败后走到 10 s 退避，18.5 s 恢复 |
+| P4-T07 | 通过 | 诊断页显示 `Wi-Fi: connected`、`IP 192.168.1.117`、`RSSI -73 dBm [##..]`、`reconnects 1` |
+| P4-T08 | 通过 | 列表中没有 5 GHz 网络（ESP32-S3 仅 2.4 GHz），扫描结果全部为 2.4 GHz 信道 |
+| P4-T09 | 部分通过 | 扫描结果中出现开放网络（`HF-LPB120 ... open`）；选择开放网络会清空密码，未实连 |
+| P4-T10 | 待验证 | DNS 已获取（192.168.1.2），解析局域网主机名属于 P6/P7 的连接路径 |
+| P4-T11 | 部分通过 | 连接后日志确认 `Set ps type: 0`（WIFI_PS_NONE），延迟测量需等 SSH 会话（P7） |
+| P4-T12 | 通过 | 连续 3 次强制断开/重连，状态一致，无崩溃，`reconnects` 正确递增 |
+
+```text
+I (3176) wifi:connected with WellsWifi, aid = 3, channel 6, 40D, rssi: -72
+I (4284) wifi: connected to WellsWifi, ip 192.168.1.117 gw 192.168.1.2 dns 192.168.1.2 rssi -71
+I (13162) wifi: scan done: 16 network(s), strongest -53 dBm
+W (4770) wifi: disconnected (reason 8: access point left)
+W (4777) wifi: retrying in 5 s (attempt 1)
+I (11055) wifi: connected ...                    <- 6.5 s 后恢复
+W (27204) wifi: disconnected (reason 15: wrong password or handshake timeout)
+E (27209) wifi: not retrying: wrong password or handshake timeout
+```
+
+```text
+|   6) Wi-Fi               : connected
+|   7) Wi-Fi IP            : 192.168.1.117
+|   8) Wi-Fi RSSI          : -73 dBm [##..]
+|   9) Wi-Fi reconnects    : 1
+```
+
+> 说明：
+> - 自动化验证用 `sdkconfig.wifisoak`：启动后强制断开 3 次并测量恢复时间，可选追加错误密码测试
+>   （`ESPSERIALSSH_WIFI_BAD_PASSWORD_TEST`），结束后恢复原凭据。
+> - 菜单 Network 页新增 `11) Scan networks`，扫描结果按信号排序，Enter 选择 SSID、R 重新扫描；
+>   选择开放网络会自动清空密码字段。
+> - 启动时若已保存 SSID，会在初始化后自动连接（FR-01-04 的 Wi-Fi 部分），实测约 1.8 s 完成关联并拿到 IP。
+> - 省电模式按 `wifi.power_save` 配置：默认关闭（`WIFI_PS_NONE`），连接后日志 `Set ps type: 0`。
+
+**退出：** 能扫描、连接、获取 IP；断线可恢复；状态显示正确；错误路径有明确提示。
+（静态 IP、隐藏 SSID、开放网络实连留待有条件的实机复测。）
 
 ---
 
@@ -1003,3 +1047,4 @@ ESP-IDF 版本：
 | v1.8 | 2026-11-27 | 回填 P1-T15 热拔插结果：拔线期间 0 B/s、插回后恢复 968 B/s，稳态误码 0，设备未重启；新增 `--hotplug` 测试模式 |
 | v1.9 | 2026-11-27 | 回填 P2 执行记录：配置模型/NVS 双槽/迁移/脱敏全部通过（115 项断言），P2-T01～T10 全部转为通过 |
 | v1.10 | 2026-11-27 | 回填 P3 执行记录：菜单单元测试 101 项通过，COM3 实机验收 12 项全部通过；记录两处联调修复 |
+| v1.11 | 2026-11-27 | 回填 P4 执行记录：扫描/连接/DHCP/状态显示/断线重连/错误密码全部实测通过，静态 IP 与隐藏 SSID 待复测 |

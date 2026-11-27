@@ -187,6 +187,7 @@ static const menu_item_t network_items[] = {
     ITEM_TEXT("Hostname", wifi.hostname, CFG_HOSTNAME_LEN),
     ITEM_BOOL("Auto reconnect", wifi.auto_reconnect),
     ITEM_BOOL("Power save", wifi.power_save),
+    ITEM_ACTION("Scan networks", MENU_ACTION_SCAN),
 };
 
 static const menu_item_t ssh_items[] = {
@@ -226,6 +227,10 @@ static const menu_item_t diagnostics_items[] = {
     ITEM_INFO("Free heap", MENU_INFO_HEAP),
     ITEM_INFO("Min heap", MENU_INFO_MIN_HEAP),
     ITEM_INFO("PSRAM free", MENU_INFO_PSRAM),
+    ITEM_INFO("Wi-Fi", MENU_INFO_WIFI),
+    ITEM_INFO("Wi-Fi IP", MENU_INFO_WIFI_IP),
+    ITEM_INFO("Wi-Fi RSSI", MENU_INFO_WIFI_RSSI),
+    ITEM_INFO("Wi-Fi reconnects", MENU_INFO_RECONNECTS),
     ITEM_INFO("UART1 bytes", MENU_INFO_UART),
     ITEM_INFO("UART1 overflow", MENU_INFO_OVF),
     ITEM_INFO("Config slot", MENU_INFO_SLOT),
@@ -380,11 +385,41 @@ static void format_info(const menu_t *menu, int which, char *out, size_t cap)
         snprintf(out, cap, "%u", (unsigned)d->rx_overflow);
         break;
     case MENU_INFO_SLOT:
-        snprintf(out, cap, "%c%s", d->slot,
-                 d->configured ? " (configured)" : " (defaults)");
+        if (d->slot == '-') {
+            snprintf(out, cap, "- (defaults)");
+        } else {
+            snprintf(out, cap, "%c (%s)", d->slot,
+                     d->configured ? "configured" : "incomplete");
+        }
         break;
     case MENU_INFO_VERSION:
         snprintf(out, cap, "%s", d->version[0] ? d->version : "-");
+        break;
+    case MENU_INFO_WIFI: {
+        const menu_wifi_info_t *w = &menu->wifi;
+        if (w->error[0] != '\0') {
+            snprintf(out, cap, "%s (%s)", w->state[0] ? w->state : "-", w->error);
+        } else {
+            snprintf(out, cap, "%s", w->state[0] ? w->state : "-");
+        }
+        break;
+    }
+    case MENU_INFO_WIFI_IP:
+        snprintf(out, cap, "%s", menu->wifi.ip[0] ? menu->wifi.ip : "-");
+        break;
+    case MENU_INFO_WIFI_RSSI: {
+        int bars = wifi_rssi_bars(menu->wifi.rssi);
+        char meter[9];
+        int i;
+        for (i = 0; i < 4; i++) {
+            meter[i] = i < bars ? '#' : '.';
+        }
+        meter[4] = '\0';
+        snprintf(out, cap, "%d dBm [%s]", menu->wifi.rssi, meter);
+        break;
+    }
+    case MENU_INFO_RECONNECTS:
+        snprintf(out, cap, "%u", (unsigned)menu->wifi.reconnects);
         break;
     default:
         out[0] = '\0';
@@ -614,33 +649,72 @@ bool menu_screen_diff(const menu_screen_t *previous, const menu_screen_t *curren
     return true;
 }
 
+static void render_scan_list(const menu_t *menu, menu_screen_t *screen)
+{
+    int row = 2;
+
+    if (menu->scan.scanning) {
+        menu_screen_puts(screen, row, 2, "Scanning... please wait");
+        return;
+    }
+    if (menu->scan.count == 0) {
+        menu_screen_puts(screen, row, 2, "No networks found. Press R to scan again.");
+        return;
+    }
+
+    for (int i = 0; i < menu->scan.count && row < MENU_ROWS - 4; i++, row++) {
+        const wifi_scan_entry_t *entry = &menu->scan.entries[i];
+        bool current = strcmp(entry->ssid, menu->draft.wifi.ssid) == 0;
+
+        menu_screen_fill(screen, row, 0, screen->cols, ' ', i == menu->scan.selected);
+
+        char line[96];
+        snprintf(line, sizeof(line), "%2d) %-24.24s %4d dBm  %-9s%s", i + 1,
+                 entry->ssid, entry->rssi, wifi_auth_name(entry->authmode),
+                 current ? " *" : "");
+        menu_screen_puts(screen, row, 2, line);
+    }
+}
+
 void menu_render(const menu_t *menu, menu_screen_t *screen)
 {
     char line[MENU_COLS_MAX + 1];
 
     menu_screen_clear(screen, (int)menu->draft.serial.columns);
 
-    const char *title = menu->page < 0 ? "Main menu" : pages[menu->page].title;
+    const char *title;
+    if (menu->state == MENU_STATE_SCAN) {
+        title = "Scan networks";
+    } else {
+        title = menu->page < 0 ? "Main menu" : pages[menu->page].title;
+    }
     snprintf(line, sizeof(line), "ESPSerialSSH | %s", title);
     put_banner(screen, line, menu_has_unsaved(menu) ? "modified" : NULL);
     put_separator(screen, 1);
 
     int colon_col = screen->cols >= 120 ? 34 : 26;
-    int count = item_count(menu);
-    for (int i = 0; i < count; i++) {
-        render_item_row(menu, screen, i, 6, colon_col, colon_col + 2);
+    if (menu->state == MENU_STATE_SCAN) {
+        render_scan_list(menu, screen);
+    } else {
+        int count = item_count(menu);
+        for (int i = 0; i < count; i++) {
+            render_item_row(menu, screen, i, 6, colon_col, colon_col + 2);
+        }
     }
 
     /* Status line: the last error or hint. */
     put_separator(screen, MENU_ROWS - 3);
     if (menu->status[0] != '\0') {
         menu_screen_puts(screen, MENU_ROWS - 2, 1, menu->status);
+    } else if (menu->state == MENU_STATE_SCAN) {
+        menu_screen_puts(screen, MENU_ROWS - 2, 1,
+                         "Enter = use this SSID   R = rescan   Esc = cancel");
     } else {
         menu_screen_puts(screen, MENU_ROWS - 2, 1,
                          "Enter = select   Esc = back   Up/Down = move   Left/Right = change");
     }
     menu_screen_puts(screen, MENU_ROWS - 1, 1,
-                     "Menu: 80x24 ASCII   P3");
+                     "Menu: 80x24 ASCII   P4");
 
     if (menu->state == MENU_STATE_CONFIRM) {
         render_confirm((menu_t *)menu, screen);
@@ -671,8 +745,19 @@ void menu_init(menu_t *menu, const app_config_t *cfg, uint32_t now_ms)
     menu->selected = 0;
     menu->last_activity_ms = now_ms;
     menu->timeout_ms = (uint32_t)cfg->system.menu_timeout_sec * 1000u;
-    snprintf(menu->diag.version, sizeof(menu->diag.version), "P3");
+    snprintf(menu->diag.version, sizeof(menu->diag.version), "P4");
     menu->diag.slot = '-';
+
+    menu->scan.count = 0;
+    menu->scan.selected = 0;
+    menu->scan.scanning = false;
+    menu->scan_request = false;
+    menu->wifi.state[0] = '\0';
+    menu->wifi.ip[0] = '\0';
+    menu->wifi.gateway[0] = '\0';
+    menu->wifi.rssi = 0;
+    menu->wifi.reconnects = 0;
+    menu->wifi.error[0] = '\0';
 }
 
 static void set_status(menu_t *menu, const char *text)
@@ -987,6 +1072,14 @@ static bool activate_item(menu_t *menu, uint32_t now_ms)
         case MENU_ACTION_CONNECT:
             set_status(menu, "Connect is available from P7");
             return true;
+        case MENU_ACTION_SCAN:
+            menu->state = MENU_STATE_SCAN;
+            menu->scan.scanning = true;
+            menu->scan.count = 0;
+            menu->scan.selected = 0;
+            menu->scan_request = true;
+            clear_status(menu);
+            return true;
         case MENU_ACTION_REBOOT:
             if (menu->reboot_cb != NULL) {
                 set_status(menu, "Rebooting...");
@@ -1049,6 +1142,60 @@ static bool handle_list_key(menu_t *menu, int key, uint32_t now_ms)
     return false;
 }
 
+static bool handle_scan_key(menu_t *menu, int key)
+{
+    if (key == MENU_KEY_ESC) {
+        menu->state = MENU_STATE_PAGE;
+        clear_status(menu);
+        return true;
+    }
+
+    if (key == 'r' || key == 'R') {
+        menu->scan.scanning = true;
+        menu->scan.count = 0;
+        menu->scan.selected = 0;
+        menu->scan_request = true;
+        clear_status(menu);
+        return true;
+    }
+
+    if (menu->scan.scanning || menu->scan.count == 0) {
+        return false;
+    }
+
+    if (key == MENU_KEY_UP) {
+        menu->scan.selected =
+            (menu->scan.selected + menu->scan.count - 1) % menu->scan.count;
+        return true;
+    }
+    if (key == MENU_KEY_DOWN) {
+        menu->scan.selected = (menu->scan.selected + 1) % menu->scan.count;
+        return true;
+    }
+    if (key >= '1' && key <= '9') {
+        int index = key - '1';
+        if (index < menu->scan.count) {
+            menu->scan.selected = index;
+            return true;
+        }
+        return false;
+    }
+    if (key == MENU_KEY_ENTER) {
+        const wifi_scan_entry_t *entry = &menu->scan.entries[menu->scan.selected];
+        snprintf(menu->draft.wifi.ssid, sizeof(menu->draft.wifi.ssid), "%s",
+                 entry->ssid);
+        if (entry->authmode == 0) {
+            menu->draft.wifi.password[0] = '\0';
+            set_status(menu, "Open network selected: password cleared");
+        } else {
+            set_status(menu, "SSID selected: now enter the password");
+        }
+        menu->state = MENU_STATE_PAGE;
+        return true;
+    }
+    return false;
+}
+
 bool menu_handle_key(menu_t *menu, int key, uint32_t now_ms)
 {
     if (key == MENU_KEY_NONE || menu->exit_requested) {
@@ -1064,6 +1211,8 @@ bool menu_handle_key(menu_t *menu, int key, uint32_t now_ms)
         return handle_edit_key(menu, key);
     case MENU_STATE_CONFIRM:
         return handle_confirm_key(menu, key, now_ms);
+    case MENU_STATE_SCAN:
+        return handle_scan_key(menu, key);
     default:
         return false;
     }

@@ -45,6 +45,36 @@ config ESPSERIALSSH_CONFIG_SELFTEST
       concurrent writers and factory reset. The tests erase the stored
       configuration, so keep this disabled in normal builds.
 
+config ESPSERIALSSH_WIFI
+    bool "Enable the Wi-Fi station"
+    default y
+    help
+      Initialise the Wi-Fi driver and connect to the configured SSID at boot.
+      Disable for pure serial/loopback testing.
+
+config ESPSERIALSSH_WIFI_SOAK
+    bool "Run a Wi-Fi disconnect/reconnect soak at boot"
+    default n
+    help
+      After connecting, drop the link on purpose and wait for the automatic
+      reconnect. Repeats ESPSERIALSSH_WIFI_SOAK_CYCLES times and logs the
+      recovery time. Requires a saved SSID.
+
+config ESPSERIALSSH_WIFI_SOAK_CYCLES
+    int "Wi-Fi soak cycles"
+    depends on ESPSERIALSSH_WIFI_SOAK
+    default 3
+    range 1 20
+
+config ESPSERIALSSH_WIFI_BAD_PASSWORD_TEST
+    bool "Include a wrong-password check in the Wi-Fi soak"
+    depends on ESPSERIALSSH_WIFI_SOAK
+    default n
+    help
+      After the reconnect cycles, applies a deliberately corrupted password and
+      checks that the manager stops retrying with a clear error, then restores
+      the saved credentials.
+
 config ESPSERIALSSH_UART_MENU
     bool "Run the configuration menu on UART1"
     default n

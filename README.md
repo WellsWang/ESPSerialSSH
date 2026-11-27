@@ -184,6 +184,8 @@ Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
 | `ESPSERIALSSH_CONFIG_SELFTEST` | n | Run the P2 config tests at boot (destructive) |
 | `ESPSERIALSSH_UART_MENU` | n | Drive the text menu on UART1 |
 | `ESPSERIALSSH_MENU_SELFTEST` | n | Run the P3 menu tests at boot |
+| `ESPSERIALSSH_WIFI` | y | Enable the Wi-Fi station |
+| `ESPSERIALSSH_WIFI_SOAK` | n | Drop and recover the link at boot |
 
 Disable `UART_SELFTEST` to get echo mode, which echoes every byte received on
 UART1 back to the sender.
@@ -282,6 +284,52 @@ idf.py -B build-menutest -DSDKCONFIG=build-menutest/sdkconfig `
 
 ```text
 [menu-test] 101 checks, 0 failure(s): ALL PASS
+```
+
+## Wi-Fi (P4)
+
+`main/wifi_manager.c` is a station manager: scan, connect (WPA2/WPA3, open
+networks), DHCP or static address, hostname, reconnect with 5/10/30/60 s
+backoff, status query and power-save control. Authentication failures stop the
+retry loop instead of hammering the access point. `main/wifi_util.c` holds the
+testable helpers (backoff schedule, reason text, auth names, RSSI bars, scan
+sorting).
+
+At boot the saved SSID is used automatically. The menu adds
+`Network -> 11) Scan networks`: results are sorted by signal, Enter copies the
+SSID into the draft, R rescans. Diagnostics shows state, IP, RSSI and reconnect
+count.
+
+```text
+|   6) Wi-Fi               : connected
+|   7) Wi-Fi IP            : 192.168.1.117
+|   8) Wi-Fi RSSI          : -73 dBm [##..]
+|   9) Wi-Fi reconnects    : 1
+```
+
+```text
+I (3176) wifi:connected with WellsWifi, channel 6, rssi: -72
+I (4284) wifi: connected to WellsWifi, ip 192.168.1.117 gw 192.168.1.2 dns 192.168.1.2 rssi -71
+I (13162) wifi: scan done: 16 network(s), strongest -53 dBm
+```
+
+Automated recovery test (drops the link on purpose, optional wrong-password
+check):
+
+```powershell
+idf.py -B build-wifisoak -DSDKCONFIG=build-wifisoak/sdkconfig `
+        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.wifisoak' build
+idf.py -B build-wifisoak -p COM6 flash
+```
+
+```text
+W (4777) wifi: retrying in 5 s (attempt 1)
+I (11055) wifi: connected ...                         <- 6.5 s later
+W (17606) wifi: retrying in 5 s (attempt 1)
+W (23637) wifi: retrying in 10 s (attempt 2)          <- second backoff step
+I (36039) wifi: connected ...                         <- 18.5 s later
+wifi soak PASSED (3 cycle(s), 0 failure(s))
+bad-password test: state failed, error "wrong password or handshake timeout" -> PASS
 ```
 
 ## Documents
