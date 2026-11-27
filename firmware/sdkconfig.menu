@@ -1,0 +1,13 @@
+# Menu profile: the ASCII configuration menu runs on UART1 (P3).
+#
+# Build with:
+#   idf.py -B build-menu -DSDKCONFIG=build-menu/sdkconfig \
+#           -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.menu" build
+#   idf.py -B build-menu -p COM6 flash
+#
+# The menu appears on the terminal port (UART1 -> MAX3232 -> USB-RS232 or the
+# real VT100). A short press on the button reopens it after it closes.
+
+CONFIG_ESPSERIALSSH_UART_SELFTEST=n
+CONFIG_ESPSERIALSSH_UART_SOAK=n
+CONFIG_ESPSERIALSSH_UART_MENU=y

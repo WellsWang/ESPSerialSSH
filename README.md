@@ -182,6 +182,8 @@ Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
 | `ESPSERIALSSH_UART_SELFTEST` | y | Run loopback self-test at boot |
 | `ESPSERIALSSH_UART_SOAK` | n | Run the sustained soak test at boot |
 | `ESPSERIALSSH_CONFIG_SELFTEST` | n | Run the P2 config tests at boot (destructive) |
+| `ESPSERIALSSH_UART_MENU` | n | Drive the text menu on UART1 |
+| `ESPSERIALSSH_MENU_SELFTEST` | n | Run the P3 menu tests at boot |
 
 Disable `UART_SELFTEST` to get echo mode, which echoes every byte received on
 UART1 back to the sender.
@@ -222,6 +224,59 @@ idf.py -B build-cfg -p COM6 flash
 
 ```text
 [config-test] 115 checks, 0 failure(s): ALL PASS
+```
+
+## Text menu (P3)
+
+`main/menu.c` is a dependency-free ASCII menu: it renders into a 24-row
+character grid and is driven by decoded keys, so the unit tests inspect the grid
+instead of scraping ANSI output. `main/menu_port.c` connects it to UART1, the
+configuration store and the button.
+
+Pages: Network, SSH, Serial/Terminal, System, Diagnostics, plus Save/Discard.
+Digits jump to an item, Enter edits or opens, Up/Down move, Left/Right change a
+value, Esc goes back. Passwords are masked while typing and on screen. A failed
+validation keeps the editor open and shows the exact reason. The idle timeout
+(default 600 s) discards unsaved changes and closes the menu.
+
+Build and flash the menu profile:
+
+```powershell
+idf.py -B build-menu -DSDKCONFIG=build-menu/sdkconfig `
+        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.menu' build
+idf.py -B build-menu -p COM6 flash
+```
+
+The menu appears on the terminal port (UART1 -> MAX3232 -> USB-RS232 or the real
+VT100). A short press on the button reopens it; it also opens automatically when
+the configuration is incomplete.
+
+Render the pages without a terminal using the probe (minimal VT100 scraper that
+prints what the screen contains):
+
+```powershell
+python tools\menu_probe.py --port COM3 --tour
+python tools\menu_probe.py --port COM3 --save-name VT100-GW
+```
+
+```text
+| ESPSerialSSH | Main menu
+|-------------------------------------------------------------------------------
+|   1) Network             :
+|   2) SSH                 :
+...
+|  10) Power save          : Off
+```
+
+Menu unit tests (89 assertions, no NVS access):
+
+```powershell
+idf.py -B build-menutest -DSDKCONFIG=build-menutest/sdkconfig `
+        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.menutest' build
+```
+
+```text
+[menu-test] 89 checks, 0 failure(s): ALL PASS
 ```
 
 ## Documents

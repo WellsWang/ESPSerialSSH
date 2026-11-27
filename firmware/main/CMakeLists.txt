@@ -8,12 +8,19 @@ set(srcs
     "uart_soak.c"
     "config.c"
     "config_store.c"
+    "menu.c"
+    "menu_port.c"
 )
 
-# The test file pulls in NVS and FreeRTOS, so only build it when the test mode
-# is enabled. It stays portable enough to compile on a PC with any C99 compiler.
+# The test files pull in NVS and FreeRTOS, so only build them when the matching
+# test mode is enabled. The pure parts stay portable enough to compile on a PC
+# with any C99 compiler.
 if(CONFIG_ESPSERIALSSH_CONFIG_SELFTEST)
     list(APPEND srcs "config_test.c")
+endif()
+
+if(CONFIG_ESPSERIALSSH_MENU_SELFTEST)
+    list(APPEND srcs "menu_test.c")
 endif()
 
 idf_component_register(SRCS ${srcs} INCLUDE_DIRS ".")

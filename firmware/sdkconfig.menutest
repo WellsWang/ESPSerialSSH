@@ -1,0 +1,14 @@
+# Menu unit test profile (P3-T01 .. P3-T12).
+#
+# Build with:
+#   idf.py -B build-menutest -DSDKCONFIG=build-menutest/sdkconfig \
+#           -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.menutest" build
+#   idf.py -B build-menutest -p COM6 flash
+#
+# Results go to the console (UART0). The menu itself is not started so the log
+# stays clean, and NVS is untouched.
+
+CONFIG_ESPSERIALSSH_UART_SELFTEST=n
+CONFIG_ESPSERIALSSH_UART_SOAK=n
+CONFIG_ESPSERIALSSH_UART_MENU=n
+CONFIG_ESPSERIALSSH_MENU_SELFTEST=y

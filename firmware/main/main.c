@@ -15,6 +15,7 @@
 #include "board_led.h"
 #include "config.h"
 #include "config_store.h"
+#include "menu.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
@@ -78,7 +79,7 @@ static void load_configuration(app_config_t *cfg, bool *configured)
 
 static void log_board_info(void)
 {
-    ESP_LOGI(TAG, "ESPSerialSSH P1 bring-up");
+    ESP_LOGI(TAG, "ESPSerialSSH bring-up");
     ESP_LOGI(TAG, "ESP-IDF: %s", esp_get_idf_version());
 
     esp_chip_info_t chip = {0};
@@ -130,6 +131,9 @@ static void button_callback(board_button_event_t event, void *context)
         ESP_LOGI(TAG, "button: short press");
         board_led_set_state(BOARD_LED_ACTIVITY);
         log_uart_stats();
+#if CONFIG_ESPSERIALSSH_UART_MENU
+        menu_request_open();
+#endif
     } else {
         ESP_LOGW(TAG, "button: long press (factory reset arrives in P8)");
         board_led_set_state(BOARD_LED_ERROR);
@@ -159,7 +163,7 @@ void app_main(void)
 {
     log_board_info();
 
-    app_config_t cfg;
+    static app_config_t cfg; /* the menu task keeps a pointer to it */
     bool configured = false;
     load_configuration(&cfg, &configured);
 
@@ -189,6 +193,11 @@ void app_main(void)
     ESP_LOGI(TAG, "config self-test: %d failure(s)", failures);
 #endif
 
+#if CONFIG_ESPSERIALSSH_MENU_SELFTEST
+    int menu_failures = menu_test_run();
+    ESP_LOGI(TAG, "menu self-test: %d failure(s)", menu_failures);
+#endif
+
 #if CONFIG_ESPSERIALSSH_UART_SOAK
     static const int soak_bauds[] = {9600, 115200};
     uart_soak_run(&config, soak_bauds,
@@ -198,6 +207,9 @@ void app_main(void)
 #elif CONFIG_ESPSERIALSSH_UART_SELFTEST
     uart_selftest_run(&config);
     ESP_LOGI(TAG, "self-test finished; heartbeat every 30 s");
+#elif CONFIG_ESPSERIALSSH_UART_MENU
+    menu_start(&cfg);
+    ESP_LOGI(TAG, "menu mode: short press the button to reopen the menu");
 #else
     BaseType_t ok = xTaskCreate(echo_task, "uart_echo", 4096, NULL, 9, NULL);
     if (ok != pdPASS) {
