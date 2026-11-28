@@ -76,6 +76,17 @@ typedef enum {
     VT100_STATE_STRING_ESC,
 } vt100_state_t;
 
+/* Passthrough (native terminal) states: consume ANSI CSI/OSC/DCS but pass the
+ * two-byte sequences the TeleVideo 910 understands (ESC =, ESC G, ESC T, ...). */
+typedef enum {
+    TERM_PT_TEXT = 0,
+    TERM_PT_ESC,
+    TERM_PT_CSI,        /* ESC [ ... final: consumed entirely */
+    TERM_PT_OSC,        /* ESC ] ... BEL or ESC \ terminates */
+    TERM_PT_DCS,        /* ESC P/X/^/_ ... ESC \ terminates */
+    TERM_PT_STRING_ESC, /* ESC seen inside an OSC/DCS payload */
+} term_pt_state_t;
+
 typedef struct {
     vt100_config_t cfg;
     vt100_write_fn write;
@@ -97,6 +108,8 @@ typedef struct {
     char last_char;
 
     bool g0_graphics;
+
+    term_pt_state_t pt_state;
 
     vt100_stats_t stats;
 } vt100_t;

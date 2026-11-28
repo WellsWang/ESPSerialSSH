@@ -444,6 +444,7 @@ static void string_end(vt100_t *vt)
 /* -------------------------------------------------------------------------- */
 
 static void ground_byte(vt100_t *vt, uint8_t byte);
+static void passthrough_byte(vt100_t *vt, uint8_t byte);
 
 static void esc_byte(vt100_t *vt, uint8_t byte)
 {
@@ -570,7 +571,7 @@ static void utf8_byte(vt100_t *vt, uint8_t byte)
             /* The byte was consumed by the failed sequence: process it again. */
             if (replay == 0x1B) {
                 if (vt->cfg.passthrough) {
-                    put(vt, 0x1B);
+                    passthrough_byte(vt, 0x1B);
                 } else {
                     vt->state = VT100_STATE_ESC;
                 }
@@ -589,9 +590,7 @@ static void ground_byte(vt100_t *vt, uint8_t byte)
 {
     if (byte == 0x1B) {
         if (vt->cfg.passthrough) {
-            /* Native terminal: ESC belongs to the terminal's own vocabulary
-             * (for example ESC = for cursor addressing). */
-            put(vt, 0x1B);
+            passthrough_byte(vt, 0x1B);
             return;
         }
         vt->state = VT100_STATE_ESC;
@@ -650,11 +649,93 @@ static void ground_byte(vt100_t *vt, uint8_t byte)
     put(vt, (char)byte);
 }
 
+/* Native (TeleVideo 910) stream: ANSI CSI/OSC/DCS payloads are consumed so
+ * leftover colour codes from the remote never reach the terminal, while the
+ * two-byte sequences the TVI910 understands (ESC =, ESC G, ESC T, ...) pass
+ * through unchanged. */
+static void passthrough_byte(vt100_t *vt, uint8_t byte)
+{
+    switch (vt->pt_state) {
+    case TERM_PT_TEXT:
+        if (byte == 0x1B) {
+            vt->pt_state = TERM_PT_ESC;
+            return;
+        }
+        ground_byte(vt, byte);
+        return;
+
+    case TERM_PT_ESC:
+        switch (byte) {
+        case '[':
+            vt->pt_state = TERM_PT_CSI;
+            return;
+        case ']':
+            vt->pt_state = TERM_PT_OSC;
+            return;
+        case 'P': /* DCS */
+        case 'X': /* SOS */
+        case '^': /* PM */
+        case '_': /* APC */
+            vt->pt_state = TERM_PT_DCS;
+            return;
+        default:
+            /* TVI910 sequences are ESC + one byte (ESC =, ESC G, ESC T, ...).
+             * Emit both; the bytes that follow are ordinary text. */
+            put(vt, 0x1B);
+            if (byte == 0x1B) {
+                vt->pt_state = TERM_PT_ESC;
+            } else {
+                vt->pt_state = TERM_PT_TEXT;
+                ground_byte(vt, byte);
+            }
+            return;
+        }
+
+    case TERM_PT_CSI:
+        if (byte >= 0x40 && byte <= 0x7E) {
+            vt->pt_state = TERM_PT_TEXT;
+        }
+        return;
+
+    case TERM_PT_OSC:
+        if (byte == 0x1B) {
+            vt->pt_state = TERM_PT_STRING_ESC;
+        } else if (byte == 0x07) { /* BEL terminates OSC */
+            vt->pt_state = TERM_PT_TEXT;
+        }
+        return;
+
+    case TERM_PT_DCS:
+        if (byte == 0x1B) {
+            vt->pt_state = TERM_PT_STRING_ESC;
+        }
+        return;
+
+    case TERM_PT_STRING_ESC:
+        vt->pt_state = (byte == '\\') ? TERM_PT_TEXT : TERM_PT_STRING_ESC;
+        /* An ESC inside a payload that is not ESC \ stays inside the payload:
+         * the string continues, so there is nothing else to do here. */
+        return;
+
+    default:
+        vt->pt_state = TERM_PT_TEXT;
+        return;
+    }
+}
+
 void vt100_feed(vt100_t *vt, const void *data, size_t len)
 {
     const uint8_t *bytes = (const uint8_t *)data;
 
     vt->stats.bytes_in += (uint32_t)len;
+
+    if (vt->cfg.passthrough) {
+        for (size_t i = 0; i < len; i++) {
+            passthrough_byte(vt, bytes[i]);
+        }
+        flush_out(vt);
+        return;
+    }
 
     for (size_t i = 0; i < len; i++) {
         uint8_t byte = bytes[i];
@@ -704,6 +785,10 @@ void vt100_flush(vt100_t *vt)
         utf8_decoder_reset(&vt->utf8_dec);
         emit_invalid(vt);
     }
+    if (vt->cfg.passthrough) {
+        /* Drop whatever a truncated ANSI sequence left behind. */
+        vt->pt_state = TERM_PT_TEXT;
+    }
     flush_out(vt);
 }
 
@@ -719,6 +804,7 @@ void vt100_init(vt100_t *vt, const vt100_config_t *cfg, vt100_write_fn write,
     vt->write = write;
     vt->ctx = ctx;
     vt->state = VT100_STATE_GROUND;
+    vt->pt_state = TERM_PT_TEXT;
     utf8_decoder_reset(&vt->utf8_dec);
 }
 

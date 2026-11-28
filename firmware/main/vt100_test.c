@@ -542,10 +542,25 @@ static void test_native_passthrough(void)
     setup(&cfg);
 
     const char *out = run("A\x1b[31mB\x1bG4C\x1b=  D\n");
-    check(strstr(out, "\x1b[31m") != NULL, "ANSI sequence passed through");
+    check(strstr(out, "[31m") == NULL, "ANSI SGR consumed in native mode");
     check(strstr(out, "\x1bG4") != NULL, "TVI910 reverse passed through");
     check(strstr(out, "\x1b=  ") != NULL, "TVI910 cursor address passed through");
+    check(strstr(out, "AB") != NULL && strstr(out, "C") != NULL &&
+              strstr(out, "D") != NULL,
+          "text around sequences survives");
     check(strstr(out, "\r\n") != NULL, "LF becomes CRLF");
+
+    /* ANSI sequences split across feed chunks must still be consumed. */
+    g_out_len = 0;
+    vt100_feed(&g_vt, "\x1b[3", 3);
+    vt100_feed(&g_vt, "1;32mok\n", 7);
+    vt100_feed(&g_vt, "\x1b]0;window title\x07" "done",
+               (int)(sizeof("\x1b]0;window title\x07" "done") - 1));
+    vt100_flush(&g_vt);
+    g_out[g_out_len] = '\0';
+    check(strstr(g_out, "ok") != NULL, "text after split CSI survives");
+    check(strstr(g_out, "window title") == NULL, "OSC consumed across chunks");
+    check(strstr(g_out, "done") != NULL, "text after OSC survives");
 
     out = run("\xC3\xA9"); /* U+00E9 */
     check(out_is("e"), "accent stripped in native mode");
