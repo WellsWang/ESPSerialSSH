@@ -9,6 +9,7 @@ void vt100_default_config(vt100_config_t *cfg)
     cfg->utf8 = VT100_UTF8_REPLACE;
     cfg->seven_bit = true;
     cfg->clear_on_alt_screen = true;
+    cfg->passthrough = false;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -162,7 +163,11 @@ static void handle_codepoint(vt100_t *vt, uint32_t cp)
 
     char dec = charset_dec_graphic(cp);
     if (dec != 0) {
-        if (!vt->g0_graphics) {
+        if (vt->cfg.passthrough) {
+            /* The native TVI910 has no DEC Special Graphics; use ASCII. */
+            char ascii = charset_ascii_graphic(cp);
+            put(vt, ascii != 0 ? ascii : '?');
+        } else if (!vt->g0_graphics) {
             put_str(vt, "\x1b(0");
             put(vt, dec);
             put_str(vt, "\x1b(B");
@@ -170,6 +175,14 @@ static void handle_codepoint(vt100_t *vt, uint32_t cp)
             put(vt, dec);
         }
         return;
+    }
+
+    if (vt->cfg.passthrough) {
+        char ascii = charset_ascii_graphic(cp);
+        if (ascii != 0) {
+            put(vt, ascii);
+            return;
+        }
     }
 
     emit_fallback(vt, cp);
@@ -556,7 +569,11 @@ static void utf8_byte(vt100_t *vt, uint8_t byte)
             vt->utf8_dec.has_replay = false;
             /* The byte was consumed by the failed sequence: process it again. */
             if (replay == 0x1B) {
-                vt->state = VT100_STATE_ESC;
+                if (vt->cfg.passthrough) {
+                    put(vt, 0x1B);
+                } else {
+                    vt->state = VT100_STATE_ESC;
+                }
             } else if (replay < 0x20) {
                 handle_c0(vt, replay);
             } else if (replay == 0x7F) {
@@ -571,6 +588,12 @@ static void utf8_byte(vt100_t *vt, uint8_t byte)
 static void ground_byte(vt100_t *vt, uint8_t byte)
 {
     if (byte == 0x1B) {
+        if (vt->cfg.passthrough) {
+            /* Native terminal: ESC belongs to the terminal's own vocabulary
+             * (for example ESC = for cursor addressing). */
+            put(vt, 0x1B);
+            return;
+        }
         vt->state = VT100_STATE_ESC;
         return;
     }
@@ -584,28 +607,32 @@ static void ground_byte(vt100_t *vt, uint8_t byte)
 
     if (byte >= 0x80) {
         /* 8-bit C1 sequences are recognised only when no UTF-8 sequence is in
-         * progress: 0x80..0x9F are also valid continuation bytes. */
-        switch (byte) {
-        case 0x9B:
-            vt->state = VT100_STATE_CSI;
-            vt->params_len = 0;
-            vt->params_overflow = false;
-            return;
-        case 0x9D:
-            string_begin(vt, VT100_STATE_OSC);
-            return;
-        case 0x90:
-            string_begin(vt, VT100_STATE_STRING);
-            return;
-        case 0x9C:
-            return; /* stray ST */
-        default:
-            break;
-        }
+         * progress: 0x80..0x9F are also valid continuation bytes. The native
+         * profile leaves the stream alone, so C1 bytes are treated as invalid
+         * UTF-8 and become the fallback character. */
+        if (!vt->cfg.passthrough) {
+            switch (byte) {
+            case 0x9B:
+                vt->state = VT100_STATE_CSI;
+                vt->params_len = 0;
+                vt->params_overflow = false;
+                return;
+            case 0x9D:
+                string_begin(vt, VT100_STATE_OSC);
+                return;
+            case 0x90:
+                string_begin(vt, VT100_STATE_STRING);
+                return;
+            case 0x9C:
+                return; /* stray ST */
+            default:
+                break;
+            }
 
-        if (byte <= 0x9F) { /* other C1 controls */
-            vt->stats.controls_dropped++;
-            return;
+            if (byte <= 0x9F) { /* other C1 controls */
+                vt->stats.controls_dropped++;
+                return;
+            }
         }
 
         utf8_byte(vt, byte);

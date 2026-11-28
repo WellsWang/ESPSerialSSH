@@ -37,6 +37,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 #include "terminal_uart.h"
+#include "term_strap.h"
 #include "uart_selftest.h"
 #include "uart_soak.h"
 
@@ -279,14 +280,17 @@ static void rescue_sweep(const terminal_uart_config_t *base)
         terminal_uart_config_t sweep = *base;
         sweep.baud = rates[i];
         if (terminal_uart_set_config(&sweep) == ESP_OK) {
-            char message[160];
+            char profile[64];
+            term_strap_describe(profile, sizeof(profile));
+            char message[224];
             int len = snprintf(message, sizeof(message),
                                "\r\n*** ESPSerialSSH rescue mode ***\r\n"
                                "This frame is %d 8N1.\r\n"
+                               "Terminal profile: %s.\r\n"
                                "Configured terminal rate: %d.\r\n"
                                "Set your terminal to %d, then press the button "
                                "for the menu.\r\n",
-                               rates[i], base->baud, base->baud);
+                               rates[i], profile, base->baud, base->baud);
             terminal_uart_write((const uint8_t *)message, (size_t)len,
                                 pdMS_TO_TICKS(500));
         }
@@ -303,6 +307,10 @@ void app_main(void)
     log_board_info();
     ESP_LOGI(TAG, "reset reason: %s",
              reset_reason_text(esp_reset_reason()));
+
+    term_profile_id_t profile_id = term_strap_select();
+    term_profile_set_active(term_profile_get(profile_id));
+    ESP_LOGI(TAG, "terminal profile: %s", term_profile_active()->name);
 
     static app_config_t cfg; /* the menu task keeps a pointer to it */
     bool configured = false;
@@ -373,8 +381,10 @@ void app_main(void)
     int wifi_failures = wifi_test_run();
     int vt100_failures = vt100_test_run();
     int ssh_failures = ssh_test_run();
-    ESP_LOGI(TAG, "self-test: menu %d, wifi %d, vt100 %d, ssh %d failure(s)",
-             menu_failures, wifi_failures, vt100_failures, ssh_failures);
+    int term_failures = term_profile_test_run();
+    ESP_LOGI(TAG, "self-test: menu %d, wifi %d, vt100 %d, ssh %d, term %d failure(s)",
+             menu_failures, wifi_failures, vt100_failures, ssh_failures,
+             term_failures);
 #endif
 
 #if CONFIG_ESPSERIALSSH_UART_SOAK

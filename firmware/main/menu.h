@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "config.h"
+#include "term_profile.h"
 #include "wifi_util.h"
 
 #define MENU_ROWS      24
@@ -41,12 +42,24 @@ void menu_screen_fill(menu_screen_t *screen, int row, int col, int count,
 bool menu_screen_to_ansi(const menu_screen_t *screen, char *out, size_t out_size,
                          size_t *written);
 
+/* Profile-aware variants: VT100 emits ANSI, TeleVideo 910 emits native TVI910
+ * sequences. `profile == NULL` selects VT100. */
+bool menu_screen_to_stream(const term_profile_t *profile,
+                           const menu_screen_t *screen, char *out,
+                           size_t out_size, size_t *written);
+
 /* Serialise only the rows that differ from `previous`. `previous == NULL`, or a
  * different column count, forces a full redraw. `rows_changed` receives the
  * number of rows emitted. */
 bool menu_screen_diff(const menu_screen_t *previous, const menu_screen_t *current,
                       char *out, size_t out_size, size_t *written,
                       int *rows_changed);
+
+/* Profile-aware diff. `profile == NULL` selects VT100. */
+bool menu_screen_diff_ex(const term_profile_t *profile,
+                         const menu_screen_t *previous,
+                         const menu_screen_t *current, char *out,
+                         size_t out_size, size_t *written, int *rows_changed);
 
 /* -------------------------------------------------------------------------- */
 /* Keys                                                                       */
@@ -110,6 +123,7 @@ typedef enum {
     MENU_INFO_HOSTKEY,
     MENU_INFO_UART_ERRORS,
     MENU_INFO_VT100,
+    MENU_INFO_TERM,
 } menu_info_t;
 
 typedef struct {
@@ -180,11 +194,13 @@ typedef struct {
     char slot;          /* 'a', 'b' or '-' */
     bool configured;
     char version[24];
+    char term[32];
 } menu_diag_t;
 
 typedef struct {
     app_config_t draft;
     app_config_t saved;
+    const term_profile_t *profile;
     menu_state_t state;
     int page;                    /* index into the page table, -1 = main */
     int selected;
@@ -228,6 +244,9 @@ typedef struct {
 } menu_t;
 
 void menu_init(menu_t *menu, const app_config_t *cfg, uint32_t now_ms);
+
+/* Select the output profile (NULL = VT100). Call after menu_init(). */
+void menu_set_profile(menu_t *menu, const term_profile_t *profile);
 
 /* Returns true when the screen needs a redraw. */
 bool menu_handle_key(menu_t *menu, int key, uint32_t now_ms);

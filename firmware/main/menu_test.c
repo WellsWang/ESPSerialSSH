@@ -158,6 +158,30 @@ static bool rows_fit(const menu_screen_t *screen)
     return true;
 }
 
+static bool buffer_contains(const char *buf, size_t len, const char *needle,
+                            size_t needle_len)
+{
+    if (needle_len == 0 || len < needle_len) {
+        return false;
+    }
+    for (size_t i = 0; i + needle_len <= len; i++) {
+        if (memcmp(buf + i, needle, needle_len) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool buffer_has_csi(const char *buf, size_t len)
+{
+    for (size_t i = 0; i + 1 < len; i++) {
+        if (buf[i] == 0x1B && buf[i + 1] == '[') {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Tests                                                                      */
 /* -------------------------------------------------------------------------- */
@@ -642,6 +666,52 @@ static void test_logs_and_counters(void)
     end_group("P9-T01/T03/T05", before);
 }
 
+static void test_tv910_profile(void)
+{
+    int before = s_failures;
+    begin_group("P10 terminal profile rendering and keys");
+
+    start(1000);
+    const term_profile_t *tv = term_profile_get(TERM_PROFILE_TV910);
+    menu_set_profile(&g_menu, tv);
+    menu_render(&g_menu, &g_screen);
+
+    check(g_screen.cols == 80, "TVI910 forces 80 columns");
+    check(screen_contains(&g_screen, "[TV910]"), "banner shows the active mode");
+    check(screen_contains(&g_screen, "Ctrl+R"), "TVI910 repaint hint");
+
+    size_t written = 0;
+    int rows = 0;
+    check(menu_screen_diff_ex(tv, NULL, &g_screen, g_ansi, sizeof(g_ansi),
+                              &written, &rows),
+          "TVI910 full redraw fits");
+    check(rows == MENU_ROWS, "TVI910 redraws every row");
+    check(g_ansi[0] == 0x1A, "TVI910 starts with ^Z");
+    check(buffer_contains(g_ansi, written, "\x1b=", 2),
+          "TVI910 cursor addressing used");
+    check(buffer_contains(g_ansi, written, "\x1bT", 2),
+          "TVI910 erase-to-end-of-line used");
+    check(!buffer_has_csi(g_ansi, written), "no ANSI CSI in TVI910 output");
+
+    /* Without reverse video the selected row gets an explicit marker. */
+    term_profile_t no_reverse = *tv;
+    no_reverse.has_reverse = false;
+    menu_set_profile(&g_menu, &no_reverse);
+    menu_render(&g_menu, &g_screen);
+    check(g_screen.text[2][0] == '>', "selected row marker without reverse");
+
+    menu_set_profile(&g_menu, tv);
+    check(term_profile_key_special(tv, 0x0B) == TERM_KEY_UP, "TVI910 ^K = up");
+    check(term_profile_key_special(tv, 0x0A) == TERM_KEY_DOWN, "TVI910 ^J = down");
+    check(term_profile_key_special(tv, 0x0C) == TERM_KEY_RIGHT,
+          "TVI910 ^L = right");
+    check(term_profile_key_special(tv, 0x12) == TERM_KEY_REDRAW,
+          "TVI910 ^R = repaint");
+
+    menu_set_profile(&g_menu, term_profile_get(TERM_PROFILE_VT100));
+    end_group("P10-profile", before);
+}
+
 int menu_test_run(void)
 {
     s_checks = 0;
@@ -660,6 +730,7 @@ int menu_test_run(void)
     test_toggles_and_enums();
     test_partial_refresh();
     test_logs_and_counters();
+    test_tv910_profile();
 
     printf("[menu-test] %d checks, %d failure(s): %s\n", s_checks, s_failures,
            s_failures == 0 ? "ALL PASS" : "FAILED");

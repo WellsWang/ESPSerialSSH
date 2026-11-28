@@ -37,3 +37,8 @@ const char *charset_strip_accent(uint32_t cp);
 /* Unicode box drawing (U+2500..U+257F) to a DEC Special Graphics character.
  * Returns 0 when there is no mapping. */
 char charset_dec_graphic(uint32_t cp);
+
+/* Unicode box drawing / blocks to a plain ASCII approximation for terminals
+ * without DEC Special Graphics (the native TeleVideo 910 profile).
+ * Returns 0 when there is no mapping. */
+char charset_ascii_graphic(uint32_t cp);

@@ -57,43 +57,105 @@ void menu_screen_fill(menu_screen_t *screen, int row, int col, int count,
     }
 }
 
-static bool emit_row(const menu_screen_t *screen, int row, char *out,
+static const term_profile_t *active_profile(const menu_t *menu)
+{
+    return menu->profile != NULL ? menu->profile
+                                 : term_profile_get(TERM_PROFILE_VT100);
+}
+
+static bool emit_row(const term_profile_t *profile,
+                     const menu_screen_t *screen, int row, char *out,
                      size_t out_size, size_t *written)
 {
     size_t pos = 0;
-
-#define APP(...)                                                              \
-    do {                                                                      \
-        int n = snprintf(out + pos, out_size - pos, __VA_ARGS__);             \
-        if (n < 0 || (size_t)n >= out_size - pos) {                           \
-            return false;                                                     \
-        }                                                                     \
-        pos += (size_t)n;                                                     \
-    } while (0)
+    if (profile == NULL) {
+        profile = term_profile_get(TERM_PROFILE_VT100);
+    }
 
     int last = screen->cols - 1;
     while (last >= 0 && screen->text[row][last] == ' ') {
         last--;
     }
+    if (profile->avoid_last_col && last >= screen->cols - 1) {
+        /* Writing the last cell can trigger auto-wrap on some terminals. */
+        last = screen->cols - 2;
+    }
 
-    APP("\x1b[%d;1H", row + 1);
+    size_t n = term_profile_cup(profile, out, out_size, row, 0);
+    if (n == 0) {
+        return false;
+    }
+    pos += n;
 
     bool inverse = false;
     for (int col = 0; col <= last; col++) {
-        bool want = screen->inverse[row][col] != 0;
+        bool want = profile->has_reverse && screen->inverse[row][col] != 0;
         if (want != inverse) {
-            APP(want ? "\x1b[7m" : "\x1b[27m");
+            n = term_profile_reverse(profile, out + pos, out_size - pos, want);
+            if (n == 0) {
+                return false;
+            }
+            pos += n;
             inverse = want;
         }
-        char one[2] = { screen->text[row][col] ? screen->text[row][col] : ' ', 0 };
-        APP("%s", one);
+        if (pos >= out_size) {
+            return false;
+        }
+        char c = screen->text[row][col];
+        out[pos++] = c != '\0' ? c : ' ';
     }
     if (inverse) {
-        APP("\x1b[27m");
+        n = term_profile_reverse(profile, out + pos, out_size - pos, false);
+        if (n == 0) {
+            return false;
+        }
+        pos += n;
     }
-    APP("\x1b[K");
 
-#undef APP
+    if (profile->has_el) {
+        n = term_profile_el(profile, out + pos, out_size - pos);
+        if (n == 0) {
+            return false;
+        }
+        pos += n;
+    } else {
+        /* No erase-to-end-of-line: pad the rest of the row with spaces. */
+        int pad_to = screen->cols - (profile->avoid_last_col ? 1 : 0);
+        for (int col = last + 1; col < pad_to; col++) {
+            if (pos >= out_size) {
+                return false;
+            }
+            out[pos++] = ' ';
+        }
+    }
+
+    if (written != NULL) {
+        *written = pos;
+    }
+    return true;
+}
+
+bool menu_screen_to_stream(const term_profile_t *profile,
+                           const menu_screen_t *screen, char *out,
+                           size_t out_size, size_t *written)
+{
+    if (screen == NULL || out == NULL || out_size == 0) {
+        return false;
+    }
+
+    size_t pos = term_profile_clear(profile, out, out_size);
+    if (pos == 0) {
+        return false;
+    }
+
+    for (int row = 0; row < MENU_ROWS; row++) {
+        size_t row_bytes = 0;
+        if (!emit_row(profile, screen, row, out + pos, out_size - pos,
+                      &row_bytes)) {
+            return false;
+        }
+        pos += row_bytes;
+    }
 
     if (written != NULL) {
         *written = pos;
@@ -104,35 +166,8 @@ static bool emit_row(const menu_screen_t *screen, int row, char *out,
 bool menu_screen_to_ansi(const menu_screen_t *screen, char *out, size_t out_size,
                          size_t *written)
 {
-    size_t pos = 0;
-    const char *clear = "\x1b[2J";
-    size_t clear_len = strlen(clear);
-    if (out_size <= clear_len) {
-        return false;
-    }
-    memcpy(out, clear, clear_len);
-    pos = clear_len;
-
-    for (int row = 0; row < MENU_ROWS; row++) {
-        size_t row_bytes = 0;
-        if (!emit_row(screen, row, out + pos, out_size - pos, &row_bytes)) {
-            return false;
-        }
-        pos += row_bytes;
-    }
-
-    const char *home = "\x1b[H";
-    size_t home_len = strlen(home);
-    if (out_size - pos <= home_len) {
-        return false;
-    }
-    memcpy(out + pos, home, home_len);
-    pos += home_len;
-
-    if (written != NULL) {
-        *written = pos;
-    }
-    return true;
+    return menu_screen_to_stream(term_profile_get(TERM_PROFILE_VT100), screen,
+                                 out, out_size, written);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -240,6 +275,7 @@ static const menu_item_t diagnostics_items[] = {
     ITEM_INFO("UART1 bytes", MENU_INFO_UART),
     ITEM_INFO("UART1 overflow", MENU_INFO_OVF),
     ITEM_INFO("Config slot", MENU_INFO_SLOT),
+    ITEM_INFO("Terminal mode", MENU_INFO_TERM),
 };
 
 static const menu_page_t pages[] = {
@@ -444,6 +480,9 @@ static void format_info(const menu_t *menu, int which, char *out, size_t cap)
         snprintf(out, cap, "utf8 replaced %u, seq dropped %u",
                  (unsigned)menu->vt_utf8, (unsigned)menu->vt_sequences);
         break;
+    case MENU_INFO_TERM:
+        snprintf(out, cap, "%s", menu->diag.term[0] ? menu->diag.term : "-");
+        break;
     default:
         out[0] = '\0';
         break;
@@ -582,6 +621,10 @@ static void render_item_row(const menu_t *menu, menu_screen_t *screen, int index
     bool selected = (index == menu->selected);
 
     menu_screen_fill(screen, row, 0, screen->cols, ' ', selected);
+    if (selected && !active_profile(menu)->has_reverse) {
+        /* No inverse-video attribute: mark the selected row explicitly. */
+        screen->text[row][0] = '>';
+    }
 
     snprintf(line, sizeof(line), "%2d)", display_number(menu, index));
     menu_screen_puts(screen, row, 2, line);
@@ -629,12 +672,17 @@ static bool screen_rows_equal(const menu_screen_t *a, const menu_screen_t *b,
     return true;
 }
 
-bool menu_screen_diff(const menu_screen_t *previous, const menu_screen_t *current,
-                      char *out, size_t out_size, size_t *written,
-                      int *rows_changed)
+bool menu_screen_diff_ex(const term_profile_t *profile,
+                         const menu_screen_t *previous,
+                         const menu_screen_t *current, char *out,
+                         size_t out_size, size_t *written, int *rows_changed)
 {
     if (current == NULL || out == NULL || out_size == 0) {
         return false;
+    }
+
+    if (profile == NULL) {
+        profile = term_profile_get(TERM_PROFILE_VT100);
     }
 
     size_t pos = 0;
@@ -642,13 +690,10 @@ bool menu_screen_diff(const menu_screen_t *previous, const menu_screen_t *curren
     bool full = (previous == NULL) || (previous->cols != current->cols);
 
     if (full) {
-        const char *clear = "\x1b[2J";
-        size_t len = strlen(clear);
-        if (out_size <= len) {
+        pos = term_profile_clear(profile, out, out_size);
+        if (pos == 0) {
             return false;
         }
-        memcpy(out, clear, len);
-        pos = len;
     }
 
     for (int row = 0; row < MENU_ROWS; row++) {
@@ -656,7 +701,7 @@ bool menu_screen_diff(const menu_screen_t *previous, const menu_screen_t *curren
             continue;
         }
         size_t n = 0;
-        if (!emit_row(current, row, out + pos, out_size - pos, &n)) {
+        if (!emit_row(profile, current, row, out + pos, out_size - pos, &n)) {
             return false;
         }
         pos += n;
@@ -670,6 +715,14 @@ bool menu_screen_diff(const menu_screen_t *previous, const menu_screen_t *curren
         *rows_changed = count;
     }
     return true;
+}
+
+bool menu_screen_diff(const menu_screen_t *previous, const menu_screen_t *current,
+                      char *out, size_t out_size, size_t *written,
+                      int *rows_changed)
+{
+    return menu_screen_diff_ex(term_profile_get(TERM_PROFILE_VT100), previous,
+                               current, out, out_size, written, rows_changed);
 }
 
 static void render_scan_list(const menu_t *menu, menu_screen_t *screen)
@@ -714,8 +767,13 @@ static void render_log_list(const menu_t *menu, menu_screen_t *screen)
 void menu_render(const menu_t *menu, menu_screen_t *screen)
 {
     char line[MENU_COLS_MAX + 1];
+    const term_profile_t *profile = active_profile(menu);
 
-    menu_screen_clear(screen, (int)menu->draft.serial.columns);
+    int cols = (int)menu->draft.serial.columns;
+    if (profile->native) {
+        cols = profile->cols;
+    }
+    menu_screen_clear(screen, cols);
 
     const char *title;
     if (menu->state == MENU_STATE_SCAN) {
@@ -725,7 +783,8 @@ void menu_render(const menu_t *menu, menu_screen_t *screen)
     } else {
         title = menu->page < 0 ? "Main menu" : pages[menu->page].title;
     }
-    snprintf(line, sizeof(line), "ESPSerialSSH | %s", title);
+    snprintf(line, sizeof(line), "ESPSerialSSH [%s] | %s", profile->short_name,
+             title);
     put_banner(screen, line, menu_has_unsaved(menu) ? "modified" : NULL);
     put_separator(screen, 1);
 
@@ -751,12 +810,17 @@ void menu_render(const menu_t *menu, menu_screen_t *screen)
     } else if (menu->state == MENU_STATE_LOGS) {
         menu_screen_puts(screen, MENU_ROWS - 2, 1,
                          "Up = older   Down = newer   C = clear   Esc = back");
+    } else if (profile->native) {
+        menu_screen_puts(screen, MENU_ROWS - 2, 1,
+                         "Enter = select   Esc = back   Up/Down = move   Right = change");
     } else {
         menu_screen_puts(screen, MENU_ROWS - 2, 1,
                          "Enter = select   Esc = back   Up/Down = move   Left/Right = change");
     }
-    menu_screen_puts(screen, MENU_ROWS - 1, 1,
-                     "Menu: 80x24 ASCII   P4");
+    snprintf(line, sizeof(line), "Menu: %dx24 ASCII | %s | P10 | %s repaint",
+             screen->cols, profile->short_name,
+             profile->native ? "Ctrl+R" : "Ctrl+L");
+    menu_screen_puts(screen, MENU_ROWS - 1, 1, line);
 
     if (menu->state == MENU_STATE_CONFIRM) {
         render_confirm((menu_t *)menu, screen);
@@ -778,16 +842,16 @@ bool menu_wants_exit(const menu_t *menu)
 }
 
 void menu_init(menu_t *menu, const app_config_t *cfg, uint32_t now_ms)
-{
-    memset(menu, 0, sizeof(*menu));
+{    memset(menu, 0, sizeof(*menu));
     menu->draft = *cfg;
     menu->saved = *cfg;
+    menu->profile = term_profile_get(TERM_PROFILE_VT100);
     menu->state = MENU_STATE_MAIN;
     menu->page = -1;
     menu->selected = 0;
     menu->last_activity_ms = now_ms;
     menu->timeout_ms = (uint32_t)cfg->system.menu_timeout_sec * 1000u;
-    snprintf(menu->diag.version, sizeof(menu->diag.version), "P4");
+    snprintf(menu->diag.version, sizeof(menu->diag.version), "P10");
     menu->diag.slot = '-';
 
     menu->scan.count = 0;
@@ -800,6 +864,12 @@ void menu_init(menu_t *menu, const app_config_t *cfg, uint32_t now_ms)
     menu->wifi.rssi = 0;
     menu->wifi.reconnects = 0;
     menu->wifi.error[0] = '\0';
+}
+
+void menu_set_profile(menu_t *menu, const term_profile_t *profile)
+{
+    menu->profile = profile != NULL ? profile
+                                    : term_profile_get(TERM_PROFILE_VT100);
 }
 
 static void set_status(menu_t *menu, const char *text)

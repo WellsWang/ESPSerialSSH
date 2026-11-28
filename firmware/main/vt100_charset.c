@@ -146,3 +146,21 @@ char charset_dec_graphic(uint32_t cp)
         return 0;
     }
 }
+
+char charset_ascii_graphic(uint32_t cp)
+{
+    switch (cp) {
+    case 0x2500: case 0x2501: case 0x2550: return '-'; /* horizontal */
+    case 0x2502: case 0x2503: case 0x2551: return '|'; /* vertical */
+    default:
+        break;
+    }
+
+    if (cp >= 0x250C && cp <= 0x257F) {
+        return '+'; /* corners, tees, crosses */
+    }
+    if (cp >= 0x2580 && cp <= 0x259F) {
+        return '#'; /* block elements */
+    }
+    return 0;
+}

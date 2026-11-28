@@ -42,6 +42,10 @@ typedef struct {
     vt100_utf8_t utf8;
     bool seven_bit;
     bool clear_on_alt_screen;
+    /* Native terminal (TeleVideo 910): emit ESC and the following bytes
+     * untouched instead of interpreting ANSI/DEC sequences. UTF-8 is still
+     * degraded to 7-bit ASCII and newline/backspace policies still apply. */
+    bool passthrough;
 } vt100_config_t;
 
 typedef void (*vt100_write_fn)(void *ctx, const char *data, size_t len);

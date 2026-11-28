@@ -19,6 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "terminal_uart.h"
+#include "term_strap.h"
 #include "logbuf.h"
 #include "ssh_client.h"
 #include "ssh_session.h"
@@ -62,15 +63,36 @@ bool menu_is_open(void)
 /* Key decoding                                                               */
 /* -------------------------------------------------------------------------- */
 
-static int read_key(uint32_t timeout_ms)
+static int map_term_key(term_key_t key)
+{
+    switch (key) {
+    case TERM_KEY_UP:
+        return MENU_KEY_UP;
+    case TERM_KEY_DOWN:
+        return MENU_KEY_DOWN;
+    case TERM_KEY_LEFT:
+        return MENU_KEY_LEFT;
+    case TERM_KEY_RIGHT:
+        return MENU_KEY_RIGHT;
+    case TERM_KEY_ENTER:
+        return MENU_KEY_ENTER;
+    case TERM_KEY_BACKSPACE:
+        return MENU_KEY_BACKSPACE;
+    case TERM_KEY_REDRAW:
+        return MENU_KEY_REDRAW;
+    default:
+        return MENU_KEY_NONE;
+    }
+}
+
+static int read_key(const term_profile_t *profile, uint32_t timeout_ms)
 {
     uint8_t ch;
     if (terminal_uart_read(&ch, 1, pdMS_TO_TICKS(timeout_ms)) == 0) {
         return MENU_KEY_NONE;
     }
 
-    switch (ch) {
-    case 0x1B: {
+    if (ch == 0x1B) {
         uint8_t first;
         if (terminal_uart_read(&first, 1, pdMS_TO_TICKS(40)) == 0) {
             return MENU_KEY_ESC;
@@ -95,17 +117,13 @@ static int read_key(uint32_t timeout_ms)
             return MENU_KEY_NONE;
         }
     }
-    case '\r':
-    case '\n':
-        return MENU_KEY_ENTER;
-    case 0x7F:
-    case 0x08:
-        return MENU_KEY_BACKSPACE;
-    case 0x0C:
-        return MENU_KEY_REDRAW;
-    default:
-        return (ch >= 0x20 && ch < 0x7F) ? ch : MENU_KEY_NONE;
+
+    int mapped = map_term_key(term_profile_key_special(profile, ch));
+    if (mapped != MENU_KEY_NONE) {
+        return mapped;
     }
+
+    return (ch >= 0x20 && ch < 0x7F) ? ch : MENU_KEY_NONE;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -195,8 +213,9 @@ static void fill_diagnostics(menu_t *menu)
 
     menu->diag.slot = config_store_last_slot();
     menu->diag.configured = config_is_configured(&menu->saved);
-    snprintf(menu->diag.version, sizeof(menu->diag.version), "P8 / IDF %s",
+    snprintf(menu->diag.version, sizeof(menu->diag.version), "P10 / IDF %s",
              esp_get_idf_version());
+    term_strap_describe(menu->diag.term, sizeof(menu->diag.term));
 
     menu->ssh.state[0] = '\0';
     snprintf(menu->ssh.state, sizeof(menu->ssh.state), "%s",
@@ -264,8 +283,9 @@ static void draw(bool force_full)
 
     size_t written = 0;
     int rows = 0;
-    if (!menu_screen_diff(force_full ? NULL : &s_screen, &s_next, s_ansi,
-                          sizeof(s_ansi), &written, &rows)) {
+    if (!menu_screen_diff_ex(term_profile_active(),
+                             force_full ? NULL : &s_screen, &s_next, s_ansi,
+                             sizeof(s_ansi), &written, &rows)) {
         ESP_LOGE(TAG, "screen does not fit the %u byte output buffer",
                  (unsigned)sizeof(s_ansi));
         return;
@@ -287,9 +307,11 @@ static void draw(bool force_full)
 
 static void clear_screen(void)
 {
-    static const char clear[] = "\x1b[2J\x1b[H";
-    terminal_uart_write((const uint8_t *)clear, sizeof(clear) - 1,
-                        pdMS_TO_TICKS(500));
+    char seq[16];
+    size_t len = term_profile_clear(term_profile_active(), seq, sizeof(seq));
+    if (len > 0) {
+        terminal_uart_write((const uint8_t *)seq, len, pdMS_TO_TICKS(500));
+    }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -334,6 +356,7 @@ static void run_menu_session(bool factory_reset)
     ssh_session_suspend(true);
 
     menu_init(&s_menu, s_live_config, now_ms());
+    menu_set_profile(&s_menu, term_profile_active());
     s_menu.save_cb = save_cb;
     s_menu.reset_cb = reset_cb;
     s_menu.reboot_cb = reboot_cb;
@@ -356,18 +379,22 @@ static void run_menu_session(bool factory_reset)
                  "Session suspended: finish the menu to return to the shell");
     }
 
+    /* Anything typed while the shell was running must not leak into the menu. */
+    terminal_uart_flush();
+
     s_open = true;
     board_led_set_state(BOARD_LED_MENU);
-    ESP_LOGI(TAG, "menu opened (factory_reset=%d, session=%s)",
+    ESP_LOGI(TAG, "menu opened (factory_reset=%d, session=%s, profile=%s)",
              factory_reset ? 1 : 0,
-             ssh_session_state_name(ssh_session_state()));
+             ssh_session_state_name(ssh_session_state()),
+             term_profile_active()->name);
     draw(true);
 
     while (!menu_wants_exit(&s_menu)) {
-        int key = read_key(200);
+        int key = read_key(term_profile_active(), 200);
 
         if (key == MENU_KEY_REDRAW) {
-            draw(true); /* Ctrl+L: repaint after line noise */
+            draw(true); /* Ctrl+L (VT100) or Ctrl+R (TVI910): full repaint */
             continue;
         }
         if (key != MENU_KEY_NONE && menu_handle_key(&s_menu, key, now_ms())) {

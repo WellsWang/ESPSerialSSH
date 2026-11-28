@@ -35,6 +35,35 @@ config ESPSERIALSSH_LED_GPIO
       uses GPIO48, v1.1 uses GPIO38. Verified on this board: GPIO48. If the
       LED stays dark, try the other pin. Set to -1 to disable the LED.
 
+choice ESPSERIALSSH_TERM_PROFILE_SOURCE
+    prompt "Terminal profile source"
+    default ESPSERIALSSH_TERM_PROFILE_STRAP
+    help
+      The terminal profile decides whether the serial port speaks ANSI/VT100
+      or native TeleVideo 910. Keep the strap setting for normal use; the
+      forced options are for bench tests without a jumper.
+
+    config ESPSERIALSSH_TERM_PROFILE_STRAP
+        bool "GPIO strap (low = VT100, high = TeleVideo 910)"
+
+    config ESPSERIALSSH_TERM_PROFILE_FORCE_VT100
+        bool "Force VT100 (ignore the strap)"
+
+    config ESPSERIALSSH_TERM_PROFILE_FORCE_TV910
+        bool "Force TeleVideo 910 (ignore the strap)"
+endchoice
+
+config ESPSERIALSSH_TERM_PROFILE_GPIO
+    int "Terminal profile strap GPIO"
+    depends on ESPSERIALSSH_TERM_PROFILE_STRAP
+    default 5
+    range 0 48
+    help
+      Input with an internal pull-down. Low (or unconnected) selects VT100;
+      high (tie to 3V3) selects TeleVideo 910. Do not use a strapping pin
+      (GPIO0/3/45/46), the USB pins (19/20), the flash/PSRAM pins or a pin
+      already used by the terminal UART, the button or the LED.
+
 config ESPSERIALSSH_CONFIG_SELFTEST
     bool "Run configuration unit tests at boot (destructive)"
     default n

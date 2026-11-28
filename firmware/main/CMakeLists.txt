@@ -10,6 +10,8 @@ set(srcs
     "config_store.c"
     "menu.c"
     "menu_port.c"
+    "term_profile.c"
+    "term_strap.c"
     "wifi_util.c"
     "wifi_manager.c"
     "vt100.c"
@@ -28,7 +30,8 @@ if(CONFIG_ESPSERIALSSH_CONFIG_SELFTEST)
 endif()
 
 if(CONFIG_ESPSERIALSSH_MENU_SELFTEST)
-    list(APPEND srcs "menu_test.c" "wifi_test.c" "vt100_test.c" "ssh_test.c")
+    list(APPEND srcs "menu_test.c" "wifi_test.c" "vt100_test.c" "ssh_test.c"
+         "term_profile_test.c")
 endif()
 
 if(CONFIG_ESPSERIALSSH_SSH_SELFTEST)

@@ -9,6 +9,7 @@
 #include "libssh2.h"
 #include "ssh_client.h"
 #include "terminal_uart.h"
+#include "term_profile.h"
 #include "vt100.h"
 #include "wifi_manager.h"
 #include "wifi_util.h"
@@ -120,9 +121,14 @@ ssh_err_t ssh_session_open(const app_config_t *cfg, ssh_result_t *result)
         return SSH_ERR_CHANNEL;
     }
 
-    int cols = cfg->serial.columns > 0 ? (int)cfg->serial.columns : 80;
-    int rows = cfg->serial.rows > 0 ? (int)cfg->serial.rows : 24;
-    const char *term = "vt100";
+    const term_profile_t *profile = term_profile_active();
+    int cols = profile->native
+                   ? (int)profile->cols
+                   : (cfg->serial.columns > 0 ? (int)cfg->serial.columns : 80);
+    int rows = profile->native
+                   ? (int)profile->rows
+                   : (cfg->serial.rows > 0 ? (int)cfg->serial.rows : 24);
+    const char *term = profile->term;
 
     if (libssh2_channel_request_pty_ex(s_sess.channel, term, (unsigned)strlen(term),
                                        NULL, 0, cols, rows, 0, 0) != 0) {
@@ -150,6 +156,7 @@ ssh_err_t ssh_session_open(const app_config_t *cfg, ssh_result_t *result)
     vcfg.backspace = map_backspace((int)cfg->serial.backspace_mode);
     vcfg.utf8 = map_utf8((int)cfg->serial.utf8_fallback);
     vcfg.seven_bit = true;
+    vcfg.passthrough = profile->native;
     vt100_init(&s_sess.vt, &vcfg, uart_sink, NULL);
 
     s_sess.last_keepalive_us = esp_timer_get_time();
@@ -157,7 +164,8 @@ ssh_err_t ssh_session_open(const app_config_t *cfg, ssh_result_t *result)
 
     ssh_client_set_nonblocking(true);
 
-    ESP_LOGI(TAG, "shell open: TERM=%s %dx%d", term, cols, rows);
+    ESP_LOGI(TAG, "shell open: TERM=%s %dx%d (profile %s)", term, cols, rows,
+             profile->name);
     return SSH_OK;
 }
 

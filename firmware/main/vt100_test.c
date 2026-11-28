@@ -531,6 +531,40 @@ static void test_throughput(void)
     end_group("P5-T19", before);
 }
 
+static void test_native_passthrough(void)
+{
+    int before = s_failures;
+    begin_group("P10 native TeleVideo 910 passthrough");
+
+    vt100_config_t cfg;
+    vt100_default_config(&cfg);
+    cfg.passthrough = true;
+    setup(&cfg);
+
+    const char *out = run("A\x1b[31mB\x1bG4C\x1b=  D\n");
+    check(strstr(out, "\x1b[31m") != NULL, "ANSI sequence passed through");
+    check(strstr(out, "\x1bG4") != NULL, "TVI910 reverse passed through");
+    check(strstr(out, "\x1b=  ") != NULL, "TVI910 cursor address passed through");
+    check(strstr(out, "\r\n") != NULL, "LF becomes CRLF");
+
+    out = run("\xC3\xA9"); /* U+00E9 */
+    check(out_is("e"), "accent stripped in native mode");
+
+    out = run("\xE2\x94\x80"); /* U+2500 */
+    check(out_is("-"), "box drawing becomes ASCII");
+
+    out = run("\xE2\x96\x88"); /* U+2588 */
+    check(out_is("#"), "block element becomes ASCII");
+
+    out = run("\x9B");
+    check(out_is("?"), "stray C1 is not treated as CSI");
+
+    out = run("x\xE2\x94\x80y"); /* truncated UTF-8 followed by text */
+    check(strstr(out, "-") != NULL, "valid box drawing still works");
+
+    end_group("P10-native", before);
+}
+
 int vt100_test_run(void)
 {
     s_checks = 0;
@@ -557,6 +591,7 @@ int vt100_test_run(void)
     test_overlong();
     test_fuzz();
     test_passthrough_queries();
+    test_native_passthrough();
     test_throughput();
 
     printf("[vt100-test] %d checks, %d failure(s): %s\n", s_checks, s_failures,
