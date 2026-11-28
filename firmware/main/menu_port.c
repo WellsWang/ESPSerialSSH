@@ -273,6 +273,30 @@ static void fill_logs(menu_t *menu)
     }
 }
 
+/* The terminal is a 1980s machine with a small UART buffer: a full 80x24
+ * redraw is ~1.5 KB, which at 9600 baud is 1.6 s of continuous output. Send it
+ * in small chunks with idle gaps so the receiver can drain its FIFO. */
+#define MENU_TX_CHUNK 48
+#define MENU_TX_GAP_MS 15
+
+static size_t paced_write(const uint8_t *buf, size_t len)
+{
+    size_t off = 0;
+    while (off < len) {
+        size_t n = len - off;
+        if (n > MENU_TX_CHUNK) {
+            n = MENU_TX_CHUNK;
+        }
+        size_t sent = terminal_uart_write(buf + off, n, pdMS_TO_TICKS(1000));
+        off += sent;
+        if (sent == 0 || off >= len) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(MENU_TX_GAP_MS));
+    }
+    return off;
+}
+
 static void draw(bool force_full)
 {
     fill_diagnostics(&s_menu);
@@ -297,8 +321,7 @@ static void draw(bool force_full)
         return; /* nothing visible changed */
     }
 
-    size_t sent = terminal_uart_write((const uint8_t *)s_ansi, written,
-                                      pdMS_TO_TICKS(2000));
+    size_t sent = paced_write((const uint8_t *)s_ansi, written);
     if (sent < written) {
         ESP_LOGW(TAG, "menu output truncated (%u/%u bytes)", (unsigned)sent,
                  (unsigned)written);
@@ -310,7 +333,7 @@ static void clear_screen(void)
     char seq[16];
     size_t len = term_profile_clear(term_profile_active(), seq, sizeof(seq));
     if (len > 0) {
-        terminal_uart_write((const uint8_t *)seq, len, pdMS_TO_TICKS(500));
+        paced_write((const uint8_t *)seq, len);
     }
 }
 
