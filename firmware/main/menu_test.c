@@ -598,7 +598,9 @@ static void test_partial_refresh(void)
                            &full_rows),
           "forced full redraw succeeds");
     check(full_rows == MENU_ROWS, "full redraw sends all 24 rows");
-    check(written > 1200, "full redraw is much larger than a row update");
+    /* Empty rows are a short CUP+EL, so the whole frame is a few hundred
+     * bytes, still several times a single row update. */
+    check(written > 400, "full redraw is much larger than a row update");
 
     end_group("P3-partial", before);
 }

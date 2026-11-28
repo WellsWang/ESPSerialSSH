@@ -61,9 +61,9 @@ const char *ssh_session_state_name(ssh_session_state_t state)
 static void uart_sink(void *ctx, const char *data, size_t len)
 {
     (void)ctx;
-    /* The Freedom 100 has a small UART buffer: pace large bursts in blocks so
-     * the receiver can drain its FIFO instead of dropping bytes. */
-    const size_t chunk = 64;
+    /* The Freedom 100 drops bytes in intermittent bursts: send in short
+     * blocks with idle gaps so its receiver can drain between runs. */
+    const size_t chunk = 32;
     size_t off = 0;
     while (off < len) {
         size_t n = len - off;
@@ -76,7 +76,7 @@ static void uart_sink(void *ctx, const char *data, size_t len)
         if (sent == 0 || off >= len) {
             break;
         }
-        vTaskDelay(pdMS_TO_TICKS(10));
+        vTaskDelay(pdMS_TO_TICKS(15));
     }
 }
 

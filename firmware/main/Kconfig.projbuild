@@ -64,6 +64,15 @@ config ESPSERIALSSH_TERM_PROFILE_GPIO
       (GPIO0/3/45/46), the USB pins (19/20), the flash/PSRAM pins or a pin
       already used by the terminal UART, the button or the LED.
 
+config ESPSERIALSSH_TERM_PROBE
+    bool "Run the terminal sequence probe at boot"
+    default n
+    help
+      Takes over UART1 and paints labelled test patterns (cursor addressing,
+      column ruler, erase-to-end-of-line, reverse video, auto-wrap) using the
+      active profile, repeating until power is cycled. Use it to calibrate a
+      real terminal before wiring the profiles in.
+
 config ESPSERIALSSH_CONFIG_SELFTEST
     bool "Run configuration unit tests at boot (destructive)"
     default n

@@ -12,6 +12,7 @@ set(srcs
     "menu_port.c"
     "term_profile.c"
     "term_strap.c"
+    "term_probe.c"
     "wifi_util.c"
     "wifi_manager.c"
     "vt100.c"

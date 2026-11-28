@@ -276,8 +276,8 @@ static void fill_logs(menu_t *menu)
 /* The terminal is a 1980s machine with a small UART buffer: a full 80x24
  * redraw is ~1.5 KB, which at 9600 baud is 1.6 s of continuous output. Send it
  * in small chunks with idle gaps so the receiver can drain its FIFO. */
-#define MENU_TX_CHUNK 48
-#define MENU_TX_GAP_MS 15
+#define MENU_TX_CHUNK 32
+#define MENU_TX_GAP_MS 20
 
 static size_t paced_write(const uint8_t *buf, size_t len)
 {
@@ -411,6 +411,12 @@ static void run_menu_session(bool factory_reset)
              factory_reset ? 1 : 0,
              ssh_session_state_name(ssh_session_state()),
              term_profile_active()->name);
+    draw(true);
+
+    /* The Freedom 100 drops bytes in intermittent bursts. Paint the screen a
+     * second time after the first frame has settled: whatever the first pass
+     * corrupted is repaired by a redraw with different timing. */
+    vTaskDelay(pdMS_TO_TICKS(300));
     draw(true);
 
     while (!menu_wants_exit(&s_menu)) {

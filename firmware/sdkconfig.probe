@@ -1,0 +1,17 @@
+# Terminal probe profile: paint calibration patterns on UART1 at boot.
+#
+# Build with:
+#   idf.py -B build-probe -DSDKCONFIG=build-probe/sdkconfig \
+#           -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.probe" build
+#   idf.py -B build-probe -p COM6 flash
+#
+# The probe takes over UART1 and repeats two labelled patterns until power is
+# cycled. It is not the production firmware; flash the app build afterwards.
+
+CONFIG_ESPSERIALSSH_UART_SELFTEST=n
+CONFIG_ESPSERIALSSH_UART_SOAK=n
+CONFIG_ESPSERIALSSH_UART_MENU=n
+CONFIG_ESPSERIALSSH_APP=n
+CONFIG_ESPSERIALSSH_SESSION=n
+CONFIG_ESPSERIALSSH_WIFI=n
+CONFIG_ESPSERIALSSH_TERM_PROBE=y

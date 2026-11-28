@@ -37,6 +37,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 #include "terminal_uart.h"
+#include "term_probe.h"
 #include "term_strap.h"
 #include "uart_selftest.h"
 #include "uart_soak.h"
@@ -320,6 +321,13 @@ void app_main(void)
     terminal_uart_config_t config = uart_config_from(&cfg);
 
     ESP_ERROR_CHECK(terminal_uart_init(&config));
+
+#if CONFIG_ESPSERIALSSH_TERM_PROBE
+    ESP_LOGI(TAG, "terminal probe: painting patterns for %s",
+             term_profile_active()->name);
+    term_probe_run(term_profile_active());
+    /* term_probe_run never returns */
+#endif
 
     esp_err_t led_err = board_led_init(cfg.system.led_enabled
                                            ? CONFIG_ESPSERIALSSH_LED_GPIO

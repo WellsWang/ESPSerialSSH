@@ -73,7 +73,8 @@ static bool emit_row(const term_profile_t *profile,
     }
 
     int last = screen->cols - 1;
-    while (last >= 0 && screen->text[row][last] == ' ') {
+    while (last >= 0 &&
+           (screen->text[row][last] == ' ' || screen->text[row][last] == '\0')) {
         last--;
     }
     if (profile->avoid_last_col && last >= screen->cols - 1) {
