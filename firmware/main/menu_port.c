@@ -97,7 +97,25 @@ static int read_key(const term_profile_t *profile, uint32_t timeout_ms)
         if (terminal_uart_read(&first, 1, pdMS_TO_TICKS(40)) == 0) {
             return MENU_KEY_ESC;
         }
-        if (first != '[' && first != 'O') {
+        if (profile->native) {
+            /* TVI910 mode: the arrows may come as ESC K/J/L/Z (and home as
+             * ESC H) in addition to the single-byte ^K/^J/^H/^L mapping. */
+            switch (first) {
+            case 'K':
+                return MENU_KEY_UP;
+            case 'J':
+                return MENU_KEY_DOWN;
+            case 'L':
+                return MENU_KEY_LEFT;
+            case 'Z':
+                return MENU_KEY_RIGHT;
+            default:
+                break;
+            }
+            if (first != '[' && first != 'O') {
+                return MENU_KEY_ESC;
+            }
+        } else if (first != '[' && first != 'O') {
             return MENU_KEY_ESC;
         }
         uint8_t second;

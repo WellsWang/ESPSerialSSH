@@ -649,10 +649,183 @@ static void ground_byte(vt100_t *vt, uint8_t byte)
     put(vt, (char)byte);
 }
 
-/* Native (TeleVideo 910) stream: ANSI CSI/OSC/DCS payloads are consumed so
- * leftover colour codes from the remote never reach the terminal, while the
- * two-byte sequences the TVI910 understands (ESC =, ESC G, ESC T, ...) pass
- * through unchanged. */
+/* -------------------------------------------------------------------------- */
+/* Native (TeleVideo 910) passthrough with CSI translation                    */
+/* -------------------------------------------------------------------------- */
+
+/* The attached terminal is an 80x24 TVI910. The cursor model only needs to be
+ * accurate enough to rewrite relative ANSI moves as absolute ESC = addressing;
+ * ESC = itself is self-synchronising, so drift heals on every move. */
+#define PT_COLS 80
+#define PT_ROWS 24
+
+static void pt_clamp(int *row, int *col)
+{
+    if (*row < 0) {
+        *row = 0;
+    } else if (*row >= PT_ROWS) {
+        *row = PT_ROWS - 1;
+    }
+    if (*col < 0) {
+        *col = 0;
+    } else if (*col >= PT_COLS) {
+        *col = PT_COLS - 1;
+    }
+}
+
+static void pt_emit_cup(vt100_t *vt, int row, int col)
+{
+    pt_clamp(&row, &col);
+    vt->pt_row = row;
+    vt->pt_col = col;
+    put(vt, 0x1B);
+    put(vt, '=');
+    put(vt, (char)(row + 32));
+    put(vt, (char)(col + 32));
+}
+
+/* One text cell was written to the terminal: advance the column and wrap. */
+static void pt_advance(vt100_t *vt)
+{
+    if (++vt->pt_col >= PT_COLS) {
+        vt->pt_col = 0;
+        if (vt->pt_row + 1 < PT_ROWS) {
+            vt->pt_row++;
+        }
+    }
+}
+
+/* Returns the number of values parsed, or -1 when the parameter string
+ * contains private markers or intermediates (not a cursor sequence we should
+ * translate). \e[9999999D is a common "go to far left" trick from full-screen
+ * tools, so large values are allowed. */
+static int pt_parse_params(const char *p, size_t len, int *values, int max)
+{
+    int count = 0;
+    int value = 0;
+    bool seen = false;
+
+    for (size_t i = 0; i < len; i++) {
+        char c = p[i];
+        if (c >= '0' && c <= '9') {
+            value = value * 10 + (c - '0');
+            if (value > 99999) {
+                value = 99999;
+            }
+            seen = true;
+        } else if (c == ';') {
+            if (count < max) {
+                values[count++] = seen ? value : 0;
+            }
+            value = 0;
+            seen = false;
+        } else {
+            return -1; /* '?', '>', '!', intermediates, ... */
+        }
+    }
+    if (count < max) {
+        values[count++] = seen ? value : 0;
+    }
+    return count;
+}
+
+static void pt_csi_dispatch(vt100_t *vt, char final)
+{
+    int values[4];
+    int n = pt_parse_params(vt->pt_params, vt->pt_params_len, values, 4);
+    if (n < 0) {
+        return; /* private modes, queries, ...: consumed and dropped */
+    }
+
+    switch (final) {
+    case 'A': /* CUU cursor up */
+        pt_emit_cup(vt, vt->pt_row - (n >= 1 ? values[0] : 1), vt->pt_col);
+        break;
+    case 'B': /* CUD cursor down */
+        pt_emit_cup(vt, vt->pt_row + (n >= 1 ? values[0] : 1), vt->pt_col);
+        break;
+    case 'C': /* CUF cursor forward */
+        pt_emit_cup(vt, vt->pt_row, vt->pt_col + (n >= 1 ? values[0] : 1));
+        break;
+    case 'D': /* CUB cursor backward */
+        pt_emit_cup(vt, vt->pt_row, vt->pt_col - (n >= 1 ? values[0] : 1));
+        break;
+    case 'G': /* CHA cursor to column n (1-based) */
+        pt_emit_cup(vt, vt->pt_row, (n >= 1 ? values[0] : 1) - 1);
+        break;
+    case 'd': /* VPA cursor to row n (1-based) */
+        pt_emit_cup(vt, (n >= 1 ? values[0] : 1) - 1, vt->pt_col);
+        break;
+    case 'H': /* CUP cursor to row;col (1-based) */
+    case 'f': /* HVP */
+        pt_emit_cup(vt, (n >= 1 ? values[0] : 1) - 1,
+                    (n >= 2 ? values[1] : 1) - 1);
+        break;
+    case 'K': /* EL: the TVI910 knows ESC T */
+        if (values[0] == 2) {
+            /* Erase the whole line: home first, then clear to the end. */
+            pt_emit_cup(vt, vt->pt_row, 0);
+            put_str(vt, "\x1bT");
+        } else if (values[0] != 1) {
+            put_str(vt, "\x1bT"); /* 0K and the default: to end of line */
+        }
+        break;
+    case 'J': /* ED */
+        if (values[0] == 2) {
+            put(vt, '\x1a'); /* clear screen */
+            pt_emit_cup(vt, 0, 0);
+        } else if (values[0] == 0) {
+            put_str(vt, "\x1bY"); /* erase to end of screen */
+        }
+        /* 1J (erase above) has no cheap equivalent: drop it. */
+        break;
+    case 'm': /* SGR: reverse video is the only attribute the 910 knows */
+    {
+        int attr = -1;
+        for (int i = 0; i < n; i++) {
+            if (values[i] == 0 || values[i] == 7 || values[i] == 27) {
+                attr = values[i];
+            }
+            /* colours and everything else are dropped */
+        }
+        if (attr == 7) {
+            put_str(vt, "\x1bG4"); /* reverse on */
+        } else if (attr == 0 || attr == 27) {
+            put_str(vt, "\x1bG0"); /* reset / reverse off */
+        }
+        break;
+    }
+    default:
+        break; /* modes, queries, etc.: consume and drop */
+    }
+}
+
+static void pt_csi_byte(vt100_t *vt, uint8_t byte)
+{
+    if (byte >= 0x20 && byte <= 0x3F) {
+        if (vt->pt_params_len + 1 < sizeof(vt->pt_params)) {
+            vt->pt_params[vt->pt_params_len++] = (char)byte;
+            vt->pt_params[vt->pt_params_len] = '\0';
+        }
+        return;
+    }
+    if (byte >= 0x40 && byte <= 0x7E) {
+        pt_csi_dispatch(vt, (char)byte);
+        vt->pt_state = TERM_PT_TEXT;
+        return;
+    }
+    /* Anything else aborts the sequence. */
+    vt->pt_state = TERM_PT_TEXT;
+}
+
+/* Native (TeleVideo 910) stream: TVI910 sequences (ESC =, ESC G, ESC T, ...)
+ * pass through unchanged, while ANSI CSI/OSC/DCS are translated or consumed so
+ * leftover colour codes and cursor moves from the remote never reach the 910:
+ *   - colour/attribute SGR is dropped except reverse (7 <-> ESC G4)
+ *   - cursor moves become an absolute ESC = (row+32)(col+32)
+ *   - ESC [ K becomes ESC T (2K homes first), ESC [ 0J becomes ESC Y,
+ *     ESC [ 2J becomes ^Z + home
+ *   - private modes, queries, and OSC/DCS/APC/PM payloads are consumed */
 static void passthrough_byte(vt100_t *vt, uint8_t byte)
 {
     switch (vt->pt_state) {
@@ -661,12 +834,48 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
             vt->pt_state = TERM_PT_ESC;
             return;
         }
+        /* Track the cursor the way the terminal will see the stream. */
+        if (byte >= 0x20 && byte < 0x7F) {
+            pt_advance(vt);
+        } else if (byte == 0x7F) {
+            if (vt->pt_col > 0) {
+                vt->pt_col--;
+            }
+        } else if (byte < 0x20) {
+            switch (byte) {
+            case '\r':
+                vt->pt_col = 0;
+                break;
+            case '\n':
+            case '\v':
+            case '\f':
+                if (vt->pt_row + 1 < PT_ROWS) {
+                    vt->pt_row++;
+                }
+                vt->pt_col = 0;
+                break;
+            case '\b':
+                if (vt->pt_col > 0) {
+                    vt->pt_col--;
+                }
+                break;
+            case '\t':
+                vt->pt_col = (vt->pt_col / 8 + 1) * 8;
+                if (vt->pt_col >= PT_COLS) {
+                    vt->pt_col = PT_COLS - 1;
+                }
+                break;
+            default:
+                break;
+            }
+        }
         ground_byte(vt, byte);
         return;
 
     case TERM_PT_ESC:
         switch (byte) {
         case '[':
+            vt->pt_params_len = 0;
             vt->pt_state = TERM_PT_CSI;
             return;
         case ']':
@@ -692,9 +901,7 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
         }
 
     case TERM_PT_CSI:
-        if (byte >= 0x40 && byte <= 0x7E) {
-            vt->pt_state = TERM_PT_TEXT;
-        }
+        pt_csi_byte(vt, byte);
         return;
 
     case TERM_PT_OSC:
@@ -805,6 +1012,9 @@ void vt100_init(vt100_t *vt, const vt100_config_t *cfg, vt100_write_fn write,
     vt->ctx = ctx;
     vt->state = VT100_STATE_GROUND;
     vt->pt_state = TERM_PT_TEXT;
+    vt->pt_params_len = 0;
+    vt->pt_row = 0;
+    vt->pt_col = 0;
     utf8_decoder_reset(&vt->utf8_dec);
 }
 

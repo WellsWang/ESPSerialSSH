@@ -580,6 +580,78 @@ static void test_native_passthrough(void)
     end_group("P10-native", before);
 }
 
+static void test_native_translate(void)
+{
+    int before = s_failures;
+    begin_group("P10-nat2 CSI cursor translation");
+
+    vt100_config_t cfg;
+    vt100_default_config(&cfg);
+    cfg.passthrough = true;
+
+    /* Cursor forward becomes an absolute ESC = row+32;col+32. */
+    setup(&cfg);
+    check(out_is(run("ab\x1b[5Cx")), "CUF translated");
+    check(strcmp(g_out, "ab\x1b= 'x") == 0, "CUF bytes (col 7)");
+
+    /* Absolute addressing, 1-based parameters. */
+    setup(&cfg);
+    check(out_is(run("\x1b[3;10Hx")), "CUP translated");
+    check(strcmp(g_out, "\x1b=\")x") == 0, "CUP bytes (row 2 col 9)");
+
+    /* Erase-to-end-of-line becomes ESC T. */
+    setup(&cfg);
+    check(out_is(run("ab\x1b[K")), "EL translated");
+    check(strcmp(g_out, "ab\x1bT") == 0, "EL bytes");
+
+    /* Clear screen (2J) becomes ^Z + cursor home. */
+    setup(&cfg);
+    check(out_is(run("\x1b[2Jx")), "ED 2J translated");
+    check(strcmp(g_out, "\x1a\x1b=  x") == 0, "clear bytes");
+
+    /* Colour and private-mode sequences are dropped, moves still apply. */
+    setup(&cfg);
+    check(out_is(run("\x1b[31m\x1b[10Cx")), "SGR dropped, move applied");
+    check(strcmp(g_out, "\x1b= *x") == 0, "position after colour (col 10)");
+
+    setup(&cfg);
+    check(out_is(run("\x1b[?25lP\x1b[?1049h")), "private modes dropped");
+    check(strcmp(g_out, "P") == 0, "only text survives");
+
+    /* Reverse video is the only SGR attribute the 910 has: map it. */
+    setup(&cfg);
+    check(out_is(run("a\x1b[7mb\x1b[0mc")), "SGR reverse maps to ESC G4/G0");
+    check(strcmp(g_out, "a\x1bG4b\x1bG0c") == 0, "reverse bytes");
+
+    /* Erase whole line (2K): home then ESC T. */
+    setup(&cfg);
+    check(out_is(run("ab\x1b[2K")), "EL 2K maps to home + ESC T");
+    check(strcmp(g_out, "ab\x1b=  \x1bT") == 0, "2K bytes");
+
+    /* Erase to end of screen (0J) maps to the 910's ESC Y. */
+    setup(&cfg);
+    check(out_is(run("\x1b[0Jz")), "ED 0J maps to ESC Y");
+    check(strcmp(g_out, "\x1bYz") == 0, "0J bytes");
+
+    /* neofetch layout: logo lines, then cursor up + far-left, then info. */
+    setup(&cfg);
+    run("L1\nL2\n\x1b[2A\x1b[9999999DInfo");
+    check(strstr(g_out, "\x1b=  ") != NULL, "returns to the top row");
+    check(strstr(g_out, "\r\n") != NULL, "logo lines stayed CRLF");
+    check(strstr(g_out, "Info") != NULL, "info text present");
+
+    /* A CSI split across feed chunks must still be translated as one move. */
+    setup(&cfg);
+    g_out_len = 0;
+    vt100_feed(&g_vt, "\x1b[5", 3);
+    vt100_feed(&g_vt, "Cx", 2);
+    vt100_flush(&g_vt);
+    g_out[g_out_len] = '\0';
+    check(strcmp(g_out, "\x1b= %x") == 0, "split CSI translated (col 5)");
+
+    end_group("P10-nat2", before);
+}
+
 int vt100_test_run(void)
 {
     s_checks = 0;
@@ -607,6 +679,7 @@ int vt100_test_run(void)
     test_fuzz();
     test_passthrough_queries();
     test_native_passthrough();
+    test_native_translate();
     test_throughput();
 
     printf("[vt100-test] %d checks, %d failure(s): %s\n", s_checks, s_failures,
