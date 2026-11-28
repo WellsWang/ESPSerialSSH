@@ -556,7 +556,9 @@ static void put_banner(menu_screen_t *screen, const char *left, const char *righ
 
 static void put_separator(menu_screen_t *screen, int row)
 {
-    menu_screen_fill(screen, row, 0, screen->cols, '-', false);
+    /* A short rule: the terminal drops bytes in long bursts, so every byte
+     * counts. A few dashes read as a separator just as well as 79 of them. */
+    menu_screen_fill(screen, row, 0, 20, '-', false);
 }
 
 static void render_confirm(menu_t *menu, menu_screen_t *screen)
