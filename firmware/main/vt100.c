@@ -188,8 +188,61 @@ static void handle_codepoint(vt100_t *vt, uint32_t cp)
     emit_fallback(vt, cp);
 }
 
+/* The attached terminal is an 80x24 TVI910. The cursor model only needs to be
+ * accurate enough to rewrite relative ANSI moves as absolute ESC = addressing;
+ * ESC = itself is self-synchronising, so drift heals on every move. */
+#define PT_COLS 80
+#define PT_ROWS 24
+
 static void handle_c0(vt100_t *vt, uint8_t byte)
 {
+    if (vt->cfg.passthrough) {
+        /* Native TVI910 control set (ADM-3A style). Plain text arrives as CRLF
+         * from the remote pty, so LF is left alone: full-screen tools use it as
+         * "index" (down one row, same column), and expanding it to CRLF would
+         * break their cursor tracking. The same goes for ^K/^L, which the 910
+         * reads as cursor up/right, and ^Z, which clears the screen. */
+        switch (byte) {
+        case 0x08: /* BS: cursor left */
+            if (vt->pt_col > 0) {
+                vt->pt_col--;
+            }
+            break;
+        case 0x09: /* HT */
+            vt->pt_col = (vt->pt_col / 8 + 1) * 8;
+            if (vt->pt_col >= PT_COLS) {
+                vt->pt_col = PT_COLS - 1;
+            }
+            break;
+        case 0x0A: /* LF: index, keeps the column */
+            if (vt->pt_row + 1 < PT_ROWS) {
+                vt->pt_row++;
+            }
+            break;
+        case 0x0B: /* VT: TVI910 cursor up */
+            if (vt->pt_row > 0) {
+                vt->pt_row--;
+            }
+            break;
+        case 0x0C: /* FF: TVI910 cursor right */
+            if (vt->pt_col + 1 < PT_COLS) {
+                vt->pt_col++;
+            }
+            break;
+        case 0x0D: /* CR */
+            vt->pt_col = 0;
+            break;
+        case 0x1A: /* ^Z: clear screen + home */
+            vt->pt_row = 0;
+            vt->pt_col = 0;
+            break;
+        default:
+            break;
+        }
+        put(vt, (char)byte);
+        return;
+    }
+
     switch (byte) {
     case 0x07: /* BEL */
         put(vt, '\a');
@@ -653,12 +706,6 @@ static void ground_byte(vt100_t *vt, uint8_t byte)
 /* Native (TeleVideo 910) passthrough with CSI translation                    */
 /* -------------------------------------------------------------------------- */
 
-/* The attached terminal is an 80x24 TVI910. The cursor model only needs to be
- * accurate enough to rewrite relative ANSI moves as absolute ESC = addressing;
- * ESC = itself is self-synchronising, so drift heals on every move. */
-#define PT_COLS 80
-#define PT_ROWS 24
-
 static void pt_clamp(int *row, int *col)
 {
     if (*row < 0) {
@@ -673,6 +720,24 @@ static void pt_clamp(int *row, int *col)
     }
 }
 
+/* TVI910 addresses are value+32, but the terminfo 'home' capability sends
+ * ESC = 0x01 0x01 (below the printable range). Treat anything under 0x20 as
+ * zero so that home becomes ESC = space space, which the emulation accepts. */
+static int pt_addr_value(uint8_t byte)
+{
+    return byte < 0x20 ? 0 : (int)byte - 32;
+}
+
+static uint8_t pt_addr_byte(int value, int max)
+{
+    if (value < 0) {
+        value = 0;
+    } else if (value > max) {
+        value = max;
+    }
+    return (uint8_t)(value + 32);
+}
+
 static void pt_emit_cup(vt100_t *vt, int row, int col)
 {
     pt_clamp(&row, &col);
@@ -680,8 +745,8 @@ static void pt_emit_cup(vt100_t *vt, int row, int col)
     vt->pt_col = col;
     put(vt, 0x1B);
     put(vt, '=');
-    put(vt, (char)(row + 32));
-    put(vt, (char)(col + 32));
+    put(vt, (char)pt_addr_byte(row, PT_ROWS - 1));
+    put(vt, (char)pt_addr_byte(col, PT_COLS - 1));
 }
 
 /* One text cell was written to the terminal: advance the column and wrap. */
@@ -802,6 +867,22 @@ static void pt_csi_dispatch(vt100_t *vt, char final)
 
 static void pt_csi_byte(vt100_t *vt, uint8_t byte)
 {
+    /* ESC [ is also the TVI910 vpa capability: ESC [ (row+32), rows 0..15 use
+     * bytes 0x20..0x2F. ANSI sequences do not start with an intermediate byte
+     * in practice, so those are taken as vpa; anything starting with a digit or
+     * a private marker is an ANSI CSI. */
+    if (vt->pt_params_len == 0 && byte >= 0x20 && byte <= 0x2F) {
+        int row = pt_addr_value(byte);
+        if (row >= PT_ROWS) {
+            row = PT_ROWS - 1;
+        }
+        vt->pt_row = row;
+        put(vt, 0x1B);
+        put(vt, '[');
+        put(vt, (char)pt_addr_byte(row, PT_ROWS - 1));
+        vt->pt_state = TERM_PT_TEXT;
+        return;
+    }
     if (byte >= 0x20 && byte <= 0x3F) {
         if (vt->pt_params_len + 1 < sizeof(vt->pt_params)) {
             vt->pt_params[vt->pt_params_len++] = (char)byte;
@@ -818,13 +899,13 @@ static void pt_csi_byte(vt100_t *vt, uint8_t byte)
     vt->pt_state = TERM_PT_TEXT;
 }
 
-/* Native (TeleVideo 910) stream: TVI910 sequences (ESC =, ESC G, ESC T, ...)
- * pass through unchanged, while ANSI CSI/OSC/DCS are translated or consumed so
- * leftover colour codes and cursor moves from the remote never reach the 910:
- *   - colour/attribute SGR is dropped except reverse (7 <-> ESC G4)
+/* Native (TeleVideo 910) stream. TERM=tvi910 programs (ncurses top, vim, ...)
+ * speak the 910's own vocabulary, so it passes through untouched while the
+ * cursor model follows it. Hard-coded ANSI programs are translated:
  *   - cursor moves become an absolute ESC = (row+32)(col+32)
  *   - ESC [ K becomes ESC T (2K homes first), ESC [ 0J becomes ESC Y,
  *     ESC [ 2J becomes ^Z + home
+ *   - SGR reverse (7/27/0) becomes ESC G4/G0, colours are dropped
  *   - private modes, queries, and OSC/DCS/APC/PM payloads are consumed */
 static void passthrough_byte(vt100_t *vt, uint8_t byte)
 {
@@ -834,40 +915,11 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
             vt->pt_state = TERM_PT_ESC;
             return;
         }
-        /* Track the cursor the way the terminal will see the stream. */
-        if (byte >= 0x20 && byte < 0x7F) {
+        /* Track the cursor the way the terminal will see the stream. Control
+         * characters are modelled in handle_c0 (they keep their native
+         * meanings); printable cells advance the column here. */
+        if (byte >= 0x20 && byte < 0x7F && vt->utf8_dec.len == 0) {
             pt_advance(vt);
-        } else if (byte == 0x7F) {
-            if (vt->pt_col > 0) {
-                vt->pt_col--;
-            }
-        } else if (byte < 0x20) {
-            switch (byte) {
-            case '\r':
-                vt->pt_col = 0;
-                break;
-            case '\n':
-            case '\v':
-            case '\f':
-                if (vt->pt_row + 1 < PT_ROWS) {
-                    vt->pt_row++;
-                }
-                vt->pt_col = 0;
-                break;
-            case '\b':
-                if (vt->pt_col > 0) {
-                    vt->pt_col--;
-                }
-                break;
-            case '\t':
-                vt->pt_col = (vt->pt_col / 8 + 1) * 8;
-                if (vt->pt_col >= PT_COLS) {
-                    vt->pt_col = PT_COLS - 1;
-                }
-                break;
-            default:
-                break;
-            }
         }
         ground_byte(vt, byte);
         return;
@@ -878,8 +930,16 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
             vt->pt_params_len = 0;
             vt->pt_state = TERM_PT_CSI;
             return;
-        case ']':
-            vt->pt_state = TERM_PT_OSC;
+        case '=': /* cursor address: row byte, then column byte */
+            vt->pt_state = TERM_PT_CUP_ROW;
+            return;
+        case ']': /* horizontal position, or an ANSI OSC */
+            vt->pt_state = TERM_PT_HPA;
+            return;
+        case 'G': /* character attribute: one byte follows */
+            put(vt, 0x1B);
+            put(vt, 'G');
+            vt->pt_state = TERM_PT_ATTR;
             return;
         case 'P': /* DCS */
         case 'X': /* SOS */
@@ -887,21 +947,85 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
         case '_': /* APC */
             vt->pt_state = TERM_PT_DCS;
             return;
+        case 'I': /* cbt: cursor backward tab */
+            if (vt->pt_col > 0) {
+                vt->pt_col = ((vt->pt_col - 1) / 8) * 8;
+            }
+            put(vt, 0x1B);
+            put(vt, (char)byte);
+            vt->pt_state = TERM_PT_TEXT;
+            return;
         default:
-            /* TVI910 sequences are ESC + one byte (ESC =, ESC G, ESC T, ...).
+            /* TVI910 sequences are ESC + one byte (ESC T, ESC Y, ESC E, ...).
              * Emit both; the bytes that follow are ordinary text. */
             put(vt, 0x1B);
             if (byte == 0x1B) {
                 vt->pt_state = TERM_PT_ESC;
             } else {
                 vt->pt_state = TERM_PT_TEXT;
-                ground_byte(vt, byte);
+                put(vt, (char)byte);
             }
             return;
         }
 
     case TERM_PT_CSI:
         pt_csi_byte(vt, byte);
+        return;
+
+    case TERM_PT_CUP_ROW:
+    {
+        int row = pt_addr_value(byte);
+        if (row >= PT_ROWS) {
+            row = PT_ROWS - 1;
+        }
+        vt->pt_row = row;
+        put(vt, 0x1B);
+        put(vt, '=');
+        put(vt, (char)pt_addr_byte(row, PT_ROWS - 1));
+        vt->pt_state = TERM_PT_CUP_COL;
+        return;
+    }
+
+    case TERM_PT_CUP_COL:
+    {
+        int col = pt_addr_value(byte);
+        if (col >= PT_COLS) {
+            col = PT_COLS - 1;
+        }
+        vt->pt_col = col;
+        put(vt, (char)pt_addr_byte(col, PT_COLS - 1));
+        vt->pt_state = TERM_PT_TEXT;
+        return;
+    }
+
+    case TERM_PT_HPA:
+        vt->pt_pending = byte;
+        vt->pt_state = TERM_PT_HPA2;
+        return;
+
+    case TERM_PT_HPA2:
+        if (vt->pt_pending >= '0' && vt->pt_pending <= '9' && byte == ';') {
+            /* ANSI OSC (window title and friends): consume to BEL / ESC \. */
+            vt->pt_state = TERM_PT_OSC;
+            return;
+        }
+        {
+            int col = pt_addr_value(vt->pt_pending);
+            if (col >= PT_COLS) {
+                col = PT_COLS - 1;
+            }
+            vt->pt_col = col;
+            put(vt, 0x1B);
+            put(vt, ']');
+            put(vt, (char)pt_addr_byte(col, PT_COLS - 1));
+        }
+        vt->pt_state = TERM_PT_TEXT;
+        passthrough_byte(vt, byte); /* the byte was text after the hpa */
+        return;
+
+    case TERM_PT_ATTR:
+        put(vt, (char)byte);
+        vt->pt_state = TERM_PT_TEXT;
         return;
 
     case TERM_PT_OSC:
@@ -1013,6 +1137,7 @@ void vt100_init(vt100_t *vt, const vt100_config_t *cfg, vt100_write_fn write,
     vt->state = VT100_STATE_GROUND;
     vt->pt_state = TERM_PT_TEXT;
     vt->pt_params_len = 0;
+    vt->pt_pending = 0;
     vt->pt_row = 0;
     vt->pt_col = 0;
     utf8_decoder_reset(&vt->utf8_dec);

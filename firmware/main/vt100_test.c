@@ -548,7 +548,8 @@ static void test_native_passthrough(void)
     check(strstr(out, "AB") != NULL && strstr(out, "C") != NULL &&
               strstr(out, "D") != NULL,
           "text around sequences survives");
-    check(strstr(out, "\r\n") != NULL, "LF becomes CRLF");
+    check(strstr(out, "\r\n") == NULL && strstr(out, "\n") != NULL,
+          "LF stays raw in native mode");
 
     /* ANSI sequences split across feed chunks must still be consumed. */
     g_out_len = 0;
@@ -635,9 +636,9 @@ static void test_native_translate(void)
 
     /* neofetch layout: logo lines, then cursor up + far-left, then info. */
     setup(&cfg);
-    run("L1\nL2\n\x1b[2A\x1b[9999999DInfo");
+    run("L1\r\nL2\r\n\x1b[2A\x1b[9999999DInfo");
     check(strstr(g_out, "\x1b=  ") != NULL, "returns to the top row");
-    check(strstr(g_out, "\r\n") != NULL, "logo lines stayed CRLF");
+    check(strstr(g_out, "\r\n") != NULL, "logo lines keep their CRLF");
     check(strstr(g_out, "Info") != NULL, "info text present");
 
     /* A CSI split across feed chunks must still be translated as one move. */
@@ -650,6 +651,62 @@ static void test_native_translate(void)
     check(strcmp(g_out, "\x1b= %x") == 0, "split CSI translated (col 5)");
 
     end_group("P10-nat2", before);
+}
+
+static void test_native_controls(void)
+{
+    int before = s_failures;
+    begin_group("P10-nat3 native TVI910 control set");
+
+    vt100_config_t cfg;
+    vt100_default_config(&cfg);
+    cfg.passthrough = true;
+
+    /* Plain text arrives as CRLF from the pty and must not be touched. */
+    setup(&cfg);
+    check(out_is(run("a\r\nb")), "CRLF passes");
+    check(strcmp(g_out, "a\r\nb") == 0, "CRLF bytes unchanged");
+
+    /* A bare LF is the 910's index: down one row, same column. */
+    setup(&cfg);
+    check(out_is(run("ab\nc")), "bare LF passes");
+    check(strcmp(g_out, "ab\nc") == 0, "bare LF not expanded");
+
+    /* ^Z clears and homes: following text starts at column 1 of row 0. */
+    setup(&cfg);
+    check(out_is(run("\x1b[5C\x1az\x1b[2C")), "clear + home tracked");
+    check(strcmp(g_out, "\x1b= %\x1az\x1b= #") == 0, "clear resets the model");
+
+    /* tvi910 'home' is ESC = 0x01 0x01; remap it to a valid address. */
+    setup(&cfg);
+    check(out_is(run("\x1b=\x01" "\x01" "A")), "home remapped");
+    check(strcmp(g_out, "\x1b=  A") == 0, "home bytes");
+
+    /* ESC ] is hpa (column+32) unless it is digit + ';' (an ANSI OSC). */
+    setup(&cfg);
+    check(out_is(run("\x1b]5A")), "hpa passes");
+    check(strcmp(g_out, "\x1b]5A") == 0, "hpa bytes");
+
+    setup(&cfg);
+    check(out_is(run("\x1b]0;title\x07Z")), "OSC consumed");
+    check(strcmp(g_out, "Z") == 0, "OSC leaves only text");
+
+    /* The ESC G attribute byte belongs to the sequence, not to the text. */
+    setup(&cfg);
+    check(out_is(run("\x1bG4AB")), "attribute passes");
+    check(strcmp(g_out, "\x1bG4AB") == 0, "attribute bytes");
+
+    /* TVI910 vpa: ESC [ (row+32) for the top rows. */
+    setup(&cfg);
+    check(out_is(run("\x1b[!x")), "vpa passes");
+    check(strcmp(g_out, "\x1b[!x") == 0, "vpa bytes");
+
+    /* A real top frame: clear, attribute, text, then home. */
+    setup(&cfg);
+    run("\x1b[2J\x1bG0top\x1b=\x01" "\x01");
+    check(strcmp(g_out, "\x1a\x1b=  \x1bG0top\x1b=  ") == 0, "top frame bytes");
+
+    end_group("P10-nat3", before);
 }
 
 int vt100_test_run(void)
@@ -680,6 +737,7 @@ int vt100_test_run(void)
     test_passthrough_queries();
     test_native_passthrough();
     test_native_translate();
+    test_native_controls();
     test_throughput();
 
     printf("[vt100-test] %d checks, %d failure(s): %s\n", s_checks, s_failures,

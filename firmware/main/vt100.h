@@ -42,13 +42,18 @@ typedef struct {
     vt100_utf8_t utf8;
     bool seven_bit;
     bool clear_on_alt_screen;
-    /* Native terminal (TeleVideo 910): the two-byte TVI910 vocabulary (ESC =,
-     * ESC G, ESC T, ESC Y) passes through untouched and UTF-8 is still degraded
-     * to 7-bit ASCII. ANSI CSI sequences are translated instead of dropped:
-     * cursor moves become an absolute ESC = (row+32)(col+32) using a tracked
-     * cursor model, ESC [ K becomes ESC T, ESC [ 2J becomes ^Z + home. The
-     * Freedom 100 has no ANSI emulation, but neofetch and other tools position
-     * text with CSI moves; without this their layout falls to the left column. */
+    /* Native terminal (TeleVideo 910): the TVI910 vocabulary (ESC =, ESC ],
+     * ESC G, ESC T, ESC Y, ^Z, ^H/^J/^K/^L) passes through untouched and UTF-8
+     * is still degraded to 7-bit ASCII. ANSI CSI sequences are translated
+     * instead of dropped: cursor moves become an absolute ESC = (row+32)(col+32)
+     * using a tracked cursor model, ESC [ K becomes ESC T, ESC [ 0J becomes
+     * ESC Y and ESC [ 2J becomes ^Z + home. The Freedom 100 has no ANSI
+     * emulation, but neofetch, top, vim and other tools position text with
+     * cursor moves; without this their layout falls to the left column.
+     *
+     * In this mode the newline/backspace policies are not applied: the native
+     * terminal has its own control meanings (LF is index, ^K is up, ^L is
+     * right) and the remote pty already sends CRLF for plain text. */
     bool passthrough;
 } vt100_config_t;
 
@@ -80,14 +85,31 @@ typedef enum {
     VT100_STATE_STRING_ESC,
 } vt100_state_t;
 
-/* Passthrough (native terminal) states: ANSI CSI sequences are translated to
- * the two-byte vocabulary the TeleVideo 910 understands (ESC = cursor address,
- * ESC T erase-to-end-of-line, ^Z clear) while the TVI910 sequences themselves
- * (ESC =, ESC G, ESC T, ...) pass through unchanged. */
+/* Passthrough (native terminal) states. The TeleVideo 910 has its own escape
+ * vocabulary, and TERM=tvi910 programs (ncurses) use it directly:
+ *
+ *   ESC = row col   cursor address, bytes are value+32 (row 0 -> 0x20)
+ *   ESC ] col       horizontal position (value+32)
+ *   ESC G n         character attribute (one byte follows)
+ *   ESC T           erase to end of line
+ *   ESC Y           erase to end of screen
+ *   ESC I           cursor backward tab
+ *   ^Z              clear screen + home
+ *   ^H ^J ^K ^L     left / down / up / right (ADM-3A style)
+ *
+ * Those pass through (with the cursor model kept in sync), while ANSI CSI
+ * sequences are translated into the same primitives so hard-coded ANSI
+ * programs also work. ESC ] is ambiguous with ANSI OSC, so the byte after it
+ * is held until the next one decides (digit + ';' = OSC, otherwise hpa). */
 typedef enum {
     TERM_PT_TEXT = 0,
     TERM_PT_ESC,
-    TERM_PT_CSI,        /* ESC [ ... final: consumed and translated */
+    TERM_PT_CSI,        /* ESC [ ... final: ANSI CSI, or TVI910 vpa */
+    TERM_PT_CUP_ROW,    /* ESC = row: one address byte, then the column */
+    TERM_PT_CUP_COL,
+    TERM_PT_HPA,        /* ESC ] : first byte held, OSC or hpa */
+    TERM_PT_HPA2,
+    TERM_PT_ATTR,       /* ESC G : one attribute byte follows */
     TERM_PT_OSC,        /* ESC ] ... BEL or ESC \ terminates */
     TERM_PT_DCS,        /* ESC P/X/^/_ ... ESC \ terminates */
     TERM_PT_STRING_ESC, /* ESC seen inside an OSC/DCS payload */
@@ -117,11 +139,12 @@ typedef struct {
 
     term_pt_state_t pt_state;
 
-    /* Cursor model for the native passthrough: CSI cursor moves are not echoed
-     * as-is to a TVI910 (it does not understand them), so the adapter tracks
-     * the cursor and rewrites the moves as ABSOLUTE ESC = addressing. */
+    /* Cursor model for the native passthrough. ANSI CSI moves are rewritten as
+     * absolute ESC = addressing, so the model has to follow the TVI910 stream
+     * itself: ESC =, ESC ] and the ADM-3A control characters all move it. */
     char pt_params[16];   /* CSI parameters since ESC [ */
     size_t pt_params_len;
+    uint8_t pt_pending;   /* first byte of a possible ESC ] hpa / OSC */
     int pt_row;           /* 0-based cursor row in the emulation model */
     int pt_col;           /* 0-based cursor column */
 
