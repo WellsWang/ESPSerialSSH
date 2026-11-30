@@ -563,7 +563,8 @@ static void test_native_passthrough(void)
 
     const char *out = run("A\x1b[31mB\x1bG4C\x1b=  D\n");
     check(strstr(out, "[31m") == NULL, "ANSI SGR consumed in native mode");
-    check(strstr(out, "\x1bG4") != NULL, "TVI910 reverse passed through");
+    check(strstr(out, "\x1bG4") == NULL,
+          "ESC G attribute consumed (Freedom 100 leaks it)");
     check(strstr(out, "\x1b=  ") != NULL, "TVI910 cursor address passed through");
     check(strstr(out, "AB") != NULL && strstr(out, "C") != NULL &&
               strstr(out, "D") != NULL,
@@ -639,10 +640,11 @@ static void test_native_translate(void)
     check(out_is(run("\x1b[?25lP\x1b[?1049h")), "private modes dropped");
     check(strcmp(g_out, "P") == 0, "only text survives");
 
-    /* Reverse video is the only SGR attribute the 910 has: map it. */
+    /* The Freedom 100 does not process SGR reverse or ESC G: drop both,
+     * exactly like colours, instead of leaking the attribute byte. */
     setup(&cfg);
-    check(out_is(run("a\x1b[7mb\x1b[0mc")), "SGR reverse maps to ESC G4/G0");
-    check(strcmp(g_out, "a\x1bG4b\x1bG0c") == 0, "reverse bytes");
+    check(out_is(run("a\x1b[7mb\x1b[0mc")), "SGR reverse dropped on the 910");
+    check(strcmp(g_out, "abc") == 0, "reverse bytes");
 
     /* Erase whole line (2K): home then ESC T. */
     setup(&cfg);
@@ -735,10 +737,10 @@ static void test_native_controls(void)
     check(out_is(run("\x1b]576x")), "hpa + digits");
     check(strcmp(g_out, "\x1b]576x") == 0, "hpa + digits bytes");
 
-    /* The ESC G attribute byte belongs to the sequence, not to the text. */
+    /* The ESC G attribute byte is consumed with its sequence, not text. */
     setup(&cfg);
-    check(out_is(run("\x1bG4AB")), "attribute passes");
-    check(strcmp(g_out, "\x1bG4AB") == 0, "attribute bytes");
+    check(out_is(run("\x1bG4AB")), "attribute consumed");
+    check(strcmp(g_out, "AB") == 0, "attribute bytes");
 
     /* TVI910 vpa: ESC [ (row+32) for the top rows. */
     setup(&cfg);
@@ -748,7 +750,7 @@ static void test_native_controls(void)
     /* A real top frame: clear, attribute, text, then home. */
     setup(&cfg);
     run("\x1b[2J\x1bG0top\x1b=\x01" "\x01");
-    check(strcmp(g_out, "\x1a\x1b=  \x1bG0top\x1b=  ") == 0, "top frame bytes");
+    check(strcmp(g_out, "\x1a\x1b=  top\x1b=  ") == 0, "top frame bytes");
 
     end_group("P10-nat3", before);
 }
@@ -923,7 +925,7 @@ static void test_native_last_column(void)
         memcpy(expect, "\x1b=7 ", 4);
         expect[4] = '\0';
         memset(expect + 4, 'A', 80);
-        strcpy(expect + 84, "\r\x1bG4");
+        strcpy(expect + 84, "\r");
         run(feed);
         check(out_is(expect), "non-address escape keeps the wrap CR");
     }

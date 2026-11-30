@@ -58,9 +58,8 @@ int term_profile_test_run(void)
 
     printf("[term-test] attributes and erase\n");
     n = term_profile_clear(tv, buf, sizeof(buf));
-    check(n == 8 && buf[0] == 0x1A && memcmp(buf + 1, "\x1b=  ", 4) == 0 &&
-              memcmp(buf + 5, "\x1bG0", 3) == 0,
-          "TVI910 clear");
+    check(n == 5 && buf[0] == 0x1A && memcmp(buf + 1, "\x1b=  ", 4) == 0,
+          "TVI910 clear (no reverse reset emitted)");
     n = term_profile_clear(vt, buf, sizeof(buf));
     check(bytes_are(buf, n, "\x1b[2J\x1b[H", 7), "VT100 clear");
     n = term_profile_el(tv, buf, sizeof(buf));
@@ -70,9 +69,9 @@ int term_profile_test_run(void)
     n = term_profile_ed(tv, buf, sizeof(buf));
     check(bytes_are(buf, n, "\x1bY", 2), "TVI910 ED");
     n = term_profile_reverse(tv, buf, sizeof(buf), true);
-    check(bytes_are(buf, n, "\x1bG4", 3), "TVI910 reverse on");
+    check(n == 0, "TVI910 reverse unavailable (ESC G leaks)");
     n = term_profile_reverse(tv, buf, sizeof(buf), false);
-    check(bytes_are(buf, n, "\x1bG0", 3), "TVI910 reverse off");
+    check(n == 0, "TVI910 reverse off unavailable");
     n = term_profile_reverse(vt, buf, sizeof(buf), true);
     check(bytes_are(buf, n, "\x1b[7m", 4), "VT100 reverse on");
     n = term_profile_reverse(vt, buf, sizeof(buf), false);

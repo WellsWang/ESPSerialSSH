@@ -962,22 +962,13 @@ static void pt_csi_dispatch(vt100_t *vt, char final)
         }
         /* 1J (erase above) has no cheap equivalent: drop it. */
         break;
-    case 'm': /* SGR: reverse video is the only attribute the 910 knows */
-    {
-        int attr = -1;
-        for (int i = 0; i < n; i++) {
-            if (values[i] == 0 || values[i] == 7 || values[i] == 27) {
-                attr = values[i];
-            }
-            /* colours and everything else are dropped */
-        }
-        if (attr == 7) {
-            put_str(vt, "\x1bG4"); /* reverse on */
-        } else if (attr == 0 || attr == 27) {
-            put_str(vt, "\x1bG0"); /* reset / reverse off */
-        }
+    case 'm': /* SGR: dropped - the Freedom 100 does not process ESC G */
+        /* Reverse video was translated to ESC G4/G0, but the Freedom 100
+         * treats ESC G as an unknown sequence and prints the following byte
+         * as a stray character (apt's summary showed a literal '0' where the
+         * terminfo reset had been). Attributes are unusable on this unit, so
+         * they are consumed and dropped exactly like colours. */
         break;
-    }
     default:
         break; /* modes, queries, etc.: consume and drop */
     }
@@ -1025,7 +1016,8 @@ static void pt_csi_byte(vt100_t *vt, uint8_t byte)
  *   - cursor moves become an absolute ESC = (row+32)(col+32)
  *   - ESC [ K becomes ESC T (2K homes first), ESC [ 0J becomes ESC Y,
  *     ESC [ 2J becomes ^Z + home
- *   - SGR reverse (7/27/0) becomes ESC G4/G0, colours are dropped
+ *   - SGR and native ESC G attributes are dropped (the Freedom 100 displays
+ *     ESC G's trailing byte as a stray character), colours are dropped
  *   - private modes, queries, and OSC/DCS/APC/PM payloads are consumed */
 static void passthrough_byte(vt100_t *vt, uint8_t byte)
 {
@@ -1176,10 +1168,13 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
         case ']': /* horizontal position, or an ANSI OSC */
             vt->pt_state = TERM_PT_HPA;
             return;
-        case 'G': /* character attribute: one byte follows */
-            put(vt, 0x1B);
-            put(vt, 'G');
-            vt->pt_state = TERM_PT_ATTR;
+        case 'G': /* character attribute (ESC G <byte>): not supported */
+            /* The Freedom 100 does not process ESC G attribute sequences; it
+             * prints the trailing byte as a stray character (apt's summary
+             * showed a literal '0' from a terminfo ESC G 0 reset). Consume
+             * both bytes so standout from tvi910 terminfo programs stays
+             * invisible instead of littering the screen. */
+            vt->pt_state = TERM_PT_ATTR; /* consume the attribute byte */
             return;
         case 'P': /* DCS */
         case 'X': /* SOS */
@@ -1308,7 +1303,7 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
         return;
 
     case TERM_PT_ATTR:
-        put(vt, (char)byte);
+        /* The attribute byte is dropped with the ESC G that preceded it. */
         vt->pt_state = TERM_PT_TEXT;
         return;
 
