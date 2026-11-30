@@ -85,55 +85,96 @@ static int map_term_key(term_key_t key)
     }
 }
 
+#define KEY_RAW_MAX   12   /* longest key sequence kept for the probe line */
+#define KEY_ESC_GAP_MS 40  /* max gap between the bytes of one sequence */
+
+static uint8_t s_key_raw[KEY_RAW_MAX];
+static uint8_t s_key_raw_len;
+
+static void key_raw_reset(void)
+{
+    s_key_raw_len = 0;
+}
+
+static void key_raw_add(uint8_t byte)
+{
+    if (s_key_raw_len < sizeof(s_key_raw)) {
+        s_key_raw[s_key_raw_len++] = byte;
+    }
+}
+
+/* Read one byte of a key sequence and remember it for the probe line. */
+static bool key_read(uint8_t *out, uint32_t timeout_ms)
+{
+    if (terminal_uart_read(out, 1, pdMS_TO_TICKS(timeout_ms)) == 0) {
+        return false;
+    }
+    key_raw_add(*out);
+    return true;
+}
+
 static int read_key(const term_profile_t *profile, uint32_t timeout_ms)
 {
     uint8_t ch;
+
+    key_raw_reset();
     if (terminal_uart_read(&ch, 1, pdMS_TO_TICKS(timeout_ms)) == 0) {
         return MENU_KEY_NONE;
     }
+    key_raw_add(ch);
 
     if (ch == 0x1B) {
         uint8_t first;
-        if (terminal_uart_read(&first, 1, pdMS_TO_TICKS(40)) == 0) {
+        if (!key_read(&first, KEY_ESC_GAP_MS)) {
             return MENU_KEY_ESC;
         }
         if (profile->native) {
-            /* TVI910 mode: the arrows may come as ESC K/J/L/Z (and home as
-             * ESC H) in addition to the single-byte ^K/^J/^H/^L mapping. */
+            /* ADM-3A style escapes: H/J/K/L = left/down/up/right, matching
+             * the ^H/^J/^K/^L control characters. */
             switch (first) {
-            case 'K':
-                return MENU_KEY_UP;
+            case 'H':
+                return MENU_KEY_LEFT;
             case 'J':
                 return MENU_KEY_DOWN;
+            case 'K':
+                return MENU_KEY_UP;
             case 'L':
-                return MENU_KEY_LEFT;
-            case 'Z':
                 return MENU_KEY_RIGHT;
             default:
                 break;
             }
-            if (first != '[' && first != 'O') {
+        }
+        if (first != '[' && first != 'O') {
+            return MENU_KEY_ESC;
+        }
+        /* CSI/SS3: skip parameters and intermediates until the final byte,
+         * so ESC [ 1 ; 5 B still resolves to "down". */
+        for (int i = 0; i < 8; i++) {
+            uint8_t second;
+            if (!key_read(&second, KEY_ESC_GAP_MS)) {
                 return MENU_KEY_ESC;
             }
-        } else if (first != '[' && first != 'O') {
-            return MENU_KEY_ESC;
+            if (second < 0x40 || second > 0x7E) {
+                continue; /* parameter (0x20..0x3F) or intermediate */
+            }
+            switch (second) {
+            case 'A':
+                return MENU_KEY_UP;
+            case 'B':
+                return MENU_KEY_DOWN;
+            case 'C':
+                return MENU_KEY_RIGHT;
+            case 'D':
+                return MENU_KEY_LEFT;
+            case 'H':
+                return MENU_KEY_UP;   /* Home */
+            case 'F':
+                return MENU_KEY_DOWN; /* End */
+            default:
+                return MENU_KEY_NONE;
+            }
         }
-        uint8_t second;
-        if (terminal_uart_read(&second, 1, pdMS_TO_TICKS(40)) == 0) {
-            return MENU_KEY_ESC;
-        }
-        switch (second) {
-        case 'A':
-            return MENU_KEY_UP;
-        case 'B':
-            return MENU_KEY_DOWN;
-        case 'C':
-            return MENU_KEY_RIGHT;
-        case 'D':
-            return MENU_KEY_LEFT;
-        default:
-            return MENU_KEY_NONE;
-        }
+        return MENU_KEY_NONE;
     }
 
     int mapped = map_term_key(term_profile_key_special(profile, ch));
@@ -357,6 +398,21 @@ static void clear_screen(void)
     }
 }
 
+/* Troubleshooting aid: show the raw bytes of a key the menu did not map, so a
+ * non-standard keyboard encoding can be read straight off the status line. */
+static void show_key_probe(void)
+{
+    char hex[KEY_RAW_MAX * 3];
+    size_t off = 0;
+
+    for (uint8_t i = 0; i < s_key_raw_len && off + 3 < sizeof(hex); i++) {
+        off += (size_t)snprintf(hex + off, sizeof(hex) - off, "%s%02X",
+                                i == 0 ? "" : " ", s_key_raw[i]);
+    }
+    snprintf(s_menu.status, sizeof(s_menu.status), "key: %s", hex);
+    draw(false);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Menu session                                                               */
 /* -------------------------------------------------------------------------- */
@@ -440,8 +496,23 @@ static void run_menu_session(bool factory_reset)
             draw(true); /* Ctrl+L (VT100) or Ctrl+R (TVI910): full repaint */
             continue;
         }
-        if (key != MENU_KEY_NONE && menu_handle_key(&s_menu, key, now_ms())) {
-            draw(false);
+        if (key == MENU_KEY_NONE) {
+            /* Unmapped bytes: show them so a non-standard key can be read. */
+            if (s_key_raw_len > 0) {
+                show_key_probe();
+            }
+        } else {
+            bool was_probe = strncmp(s_menu.status, "key: ", 5) == 0;
+            bool handled = menu_handle_key(&s_menu, key, now_ms());
+            if (handled || was_probe) {
+                draw(false);
+            } else if (key >= 0x20 && key < 0x7F &&
+                       (s_menu.state == MENU_STATE_MAIN ||
+                        s_menu.state == MENU_STATE_PAGE)) {
+                /* A stray printable byte in a list (for example a lost ESC
+                 * prefix) is also worth showing. */
+                show_key_probe();
+            }
         }
         poll_scan();
         if (s_menu.state == MENU_STATE_LOGS) {
