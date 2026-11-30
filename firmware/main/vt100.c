@@ -932,6 +932,18 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
          * characters are modelled in handle_c0 (they keep their native
          * meanings); printable cells advance the column here. */
         if (byte >= 0x20 && byte < 0x7F && vt->utf8_dec.len == 0) {
+            if (vt->pt_col >= PT_COLS - 1) {
+                /* The Freedom 100 wraps the line when a character lands in the
+                 * last column, so a full-width row (top pads every line to 80
+                 * columns) latches there and the following CRLF advances two
+                 * rows: the process list staggers one line apart and each
+                 * refresh pushes it further down. ncurses avoids the last
+                 * column via the xenl terminfo flag (which is why htop is
+                 * fine); clip it here as well so the plain terminfo crowd
+                 * (top, vim) get the same single-row CRLF. */
+                vt->stats.clipped_col79++;
+                return;
+            }
             pt_advance(vt);
         }
         ground_byte(vt, byte);

@@ -68,6 +68,7 @@ typedef struct {
     uint32_t color_dropped;
     uint32_t controls_dropped;
     uint32_t alt_screen_switches;
+    uint32_t clipped_col79;
 } vt100_stats_t;
 
 #define VT100_PARAM_MAX       64

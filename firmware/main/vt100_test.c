@@ -733,6 +733,86 @@ static void test_native_controls(void)
     end_group("P10-nat3", before);
 }
 
+static void test_native_last_column(void)
+{
+    int before = s_failures;
+    begin_group("P10-nat4 clip at the last column");
+
+    vt100_config_t cfg;
+    vt100_default_config(&cfg);
+    cfg.passthrough = true;
+
+    /* A character that would land in the last column (index 79) is clipped so
+     * the following CRLF stays a single row advance. top pads every row to the
+     * full 80 columns, so this is the trailing padding, not real data. */
+    setup(&cfg);
+    {
+        char row[96];
+        char expect[96];
+        memset(row, 'A', 80);
+        row[80] = '\0';
+        strcat(row, "\r\nB");
+        run(row);
+        memset(expect, 'A', 79);
+        expect[79] = '\0';
+        strcat(expect, "\r\nB");
+        check(out_is(expect), "80-column row clipped to 79 before CRLF");
+    }
+
+    /* Rows that stay inside 79 columns are never touched. */
+    setup(&cfg);
+    {
+        char row[95];
+        memset(row, 'B', 79);
+        row[79] = '\0';
+        strcat(row, "\r\nC");
+        check(out_is(run(row)), "79-column row passes unchanged");
+    }
+
+    /* The exact pattern top uses - text, erase line, CR, LF. */
+    setup(&cfg);
+    {
+        char row[96];
+        char expect[96];
+        memset(row, 'x', 80);
+        row[80] = '\0';
+        strcat(row, "\x1bT\r\n");
+        run(row);
+        memset(expect, 'x', 79);
+        expect[79] = '\0';
+        strcat(expect, "\x1bT\r\n");
+        check(out_is(expect), "top-style line keeps its erase and CRLF");
+    }
+
+    /* After a clipped row + CRLF the cursor model still lands on row 1, so a
+     * following absolute address writes to the right place. */
+    setup(&cfg);
+    {
+        char row[96];
+        memset(row, 'A', 80);
+        row[80] = '\0';
+        strcat(row, "\r\n\x1b=!xQ");
+        run(row);
+        /* 79 A's, CRLF, then ESC = row 1 (! = 1+32) col 79 (clamped, 'o'). */
+        check(strstr(g_out, "\r\n\x1b=!o") != NULL,
+              "row after the clip is row 1");
+    }
+
+    /* The clip counter fires once per row that reaches the last column. */
+    setup(&cfg);
+    {
+        char row[96];
+        memset(row, 'A', 80);
+        row[80] = '\0';
+        strcat(row, "\r\nB");
+        run(row);
+        check(g_vt.stats.clipped_col79 == 1,
+              "clip counter is per full-width row");
+    }
+
+    end_group("P10-nat4", before);
+}
+
 int vt100_test_run(void)
 {
     s_checks = 0;
@@ -762,6 +842,7 @@ int vt100_test_run(void)
     test_native_passthrough();
     test_native_translate();
     test_native_controls();
+    test_native_last_column();
     test_throughput();
 
     printf("[vt100-test] %d checks, %d failure(s): %s\n", s_checks, s_failures,
