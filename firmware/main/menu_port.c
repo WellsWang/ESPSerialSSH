@@ -96,6 +96,9 @@ static uint8_t s_key_raw_len;
 static uint8_t s_pending_byte;
 static bool s_has_pending;
 
+/* Last F-key recognised by read_key, shown on the status line. */
+static int s_fkey_display;
+
 static void key_raw_reset(void)
 {
     s_key_raw_len = 0;
@@ -139,13 +142,15 @@ static int read_key(const term_profile_t *profile, uint32_t timeout_ms)
     if (profile->native && ch == 0x01) {
         uint8_t marker;
         if (key_read(&marker, KEY_ESC_GAP_MS)) {
-            if (term_input_fkey_from_bytes(0x01, marker) > 0) {
+            int fkey = term_input_fkey_from_bytes(0x01, marker);
+            if (fkey > 0) {
                 uint8_t cr;
                 if (key_read(&cr, KEY_ESC_GAP_MS) && cr != 0x0D) {
                     s_pending_byte = cr;
                     s_has_pending = true;
                 }
                 s_key_raw_len = 0; /* known key: no probe line */
+                s_fkey_display = fkey;
                 return MENU_KEY_NONE;
             }
             s_pending_byte = marker;
@@ -529,7 +534,12 @@ static void run_menu_session(bool factory_reset)
         }
         if (key == MENU_KEY_NONE) {
             /* Unmapped bytes: show them so a non-standard key can be read. */
-            if (s_key_raw_len > 0) {
+            if (s_fkey_display > 0) {
+                snprintf(s_menu.status, sizeof(s_menu.status), "key: F%d",
+                         s_fkey_display);
+                s_fkey_display = 0;
+                draw(false);
+            } else if (s_key_raw_len > 0) {
                 show_key_probe();
             }
         } else {
