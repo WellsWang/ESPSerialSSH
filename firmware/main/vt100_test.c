@@ -832,11 +832,12 @@ static void test_native_last_column(void)
     }
 
     /* ------------------------------------------------------------------ */
-    /* Bottom row (index 23): a wrap or a newline there scrolls the screen. */
+    /* Bottom row (index 23): firing a wrap there scrolls the screen. Every */
+    /* character is still written; only a redundant frame tail is dropped.  */
 
-    /* Full-width row on the bottom: the 80th character is clipped so no wrap
-     * can fire, and the CRLF that follows is suppressed because the next byte
-     * is ESC = home (top's frame reposition) - so nothing scrolls. */
+    /* top's frame tail: full-width bottom row, CRLF, then ESC = home. All 80
+     * characters pass; the wrap CR and its LF are dropped because the frame
+     * repositions absolutely right after - so nothing scrolls. */
     setup(&cfg);
     {
         char feed[128], expect[128];
@@ -846,17 +847,102 @@ static void test_native_last_column(void)
         strcpy(feed + 84, "\r\n\x1b=  ");
         memcpy(expect, "\x1b=7 ", 4);
         expect[4] = '\0';
-        memset(expect + 4, 'A', 79);
-        strcpy(expect + 83, "\r\x1b=  ");
+        memset(expect + 4, 'A', 80);
+        strcpy(expect + 84, "\x1b=  ");
         check(out_is(run(feed)),
-              "bottom full-width row clips col 79 and drops the LF");
+              "bottom frame tail: full row kept, wrap CRLF dropped");
     }
 
-    /* Bottom-row newline followed by real output is ordinary scrollback and
-     * must pass through (the shell prompt after Enter at the bottom). */
+    /* Shell Enter after a full-width command on the bottom row: real output
+     * follows, so the wrap CR is emitted (the terminal scrolls - scrollback)
+     * and only the CRLF partner LF is swallowed. No character is lost. */
     setup(&cfg);
-    check(out_is(run("\x1b=7 hi\r\nthere")),
-          "bottom newline before text scrolls normally");
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=7 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 80);
+        strcpy(feed + 84, "\r\n$ ");
+        memcpy(expect, "\x1b=7 ", 4);
+        expect[4] = '\0';
+        memset(expect + 4, 'A', 80);
+        strcpy(expect + 84, "\r$ ");
+        check(out_is(run(feed)),
+              "bottom wrap CR before real output scrolls normally");
+    }
+
+    /* A second newline after the wrap CRLF is a real blank line: the held CR
+     * is emitted and the second CRLF passes as CR LF (two scrolls). */
+    setup(&cfg);
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=7 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 80);
+        strcpy(feed + 84, "\r\n\r\nX");
+        memcpy(expect, "\x1b=7 ", 4);
+        expect[4] = '\0';
+        memset(expect + 4, 'A', 80);
+        strcpy(expect + 84, "\r\r\nX");
+        check(out_is(run(feed)), "second bottom newline is not swallowed");
+    }
+
+    /* An escape that is not an absolute address (a colour attribute here)
+     * does not mark a frame tail: the wrap CR is emitted. */
+    setup(&cfg);
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=7 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 80);
+        strcpy(feed + 84, "\r\n\x1bG4");
+        memcpy(expect, "\x1b=7 ", 4);
+        expect[4] = '\0';
+        memset(expect + 4, 'A', 80);
+        strcpy(expect + 84, "\r\x1bG4");
+        check(out_is(run(feed)), "non-address escape keeps the wrap CR");
+    }
+
+    /* A plain LF on the bottom row always passes through, even before an
+     * escape: it is ordinary scrollback (shell, cat, more). */
+    setup(&cfg);
+    check(out_is(run("\x1b=7 hi\r\n\x1b=  ")),
+          "bottom plain LF is never held");
+
+    /* Typing past the bottom-right corner: the 81st character fires the wrap
+     * and scrolls - nothing is clipped on any row. */
+    setup(&cfg);
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=7 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 81);
+        feed[85] = '\0';
+        memcpy(expect, feed, 86);
+        check(out_is(run(feed)), "bottom-row typing wraps and scrolls");
+    }
+
+    /* The hold survives chunk boundaries: CR in one feed, LF ESC = home in
+     * the next - the frame tail is still recognised and dropped. (Feeds are
+     * not flushed here: the firmware only flushes when the session closes.) */
+    setup(&cfg);
+    {
+        char row[96];
+        memcpy(row, "\x1b=7 ", 4);
+        memset(row + 4, 'A', 80);
+        row[84] = '\0';
+        strcat(row, "\r");
+        g_out_len = 0;
+        g_out[0] = '\0';
+        vt100_feed(&g_vt, row, strlen(row));
+        g_out[g_out_len] = '\0';
+        check(g_out_len == 84, "bottom row + address only, CR held");
+        g_out_len = 0;
+        g_out[0] = '\0';
+        vt100_feed(&g_vt, "\n\x1b=  ", 5);
+        g_out[g_out_len] = '\0';
+        check(out_is("\x1b=  "), "split frame tail: CRLF dropped");
+    }
 
     /* A full-width row above the bottom wraps exactly one row: the CR fires
      * the wrap, the LF is dropped, and the next character lands in row 23. */
