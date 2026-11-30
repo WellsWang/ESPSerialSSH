@@ -842,6 +842,35 @@ static void pt_fire_wrap(vt100_t *vt)
     vt->pt_col = 0;
 }
 
+/* Write the held bottom-right cell directly (bypassing the hold intercept):
+ * the decision went against dropping it, so it is real output and the
+ * terminal scrolls as it lands in the last column. */
+static void pt_write_held(vt100_t *vt)
+{
+    vt->pt_past_bottom = false;
+    if (vt->pt_wrap) {
+        pt_fire_wrap(vt);
+    }
+    pt_advance(vt);
+    ground_byte(vt, vt->pt_hold_ch);
+}
+
+/* Emit a held bottom-right cell because no frame tail followed (idle gap or
+ * end of stream): it is real output, so the terminal scrolls normally. */
+static void pt_release_cell(vt100_t *vt)
+{
+    uint8_t state = vt->pt_hold_cell;
+    if (state == 0) {
+        return;
+    }
+    vt->pt_hold_cell = 0;
+    pt_write_held(vt);
+    if (state == 2) {
+        put(vt, 0x1B); /* the ESC already seen; its byte follows later */
+        vt->pt_state = TERM_PT_ESC;
+    }
+}
+
 /* Returns the number of values parsed, or -1 when the parameter string
  * contains private markers or intermediates (not a cursor sequence we should
  * translate). \e[9999999D is a common "go to far left" trick from full-screen
@@ -993,6 +1022,38 @@ static void pt_csi_byte(vt100_t *vt, uint8_t byte)
  *   - private modes, queries, and OSC/DCS/APC/PM payloads are consumed */
 static void passthrough_byte(vt100_t *vt, uint8_t byte)
 {
+    if (vt->pt_hold_cell != 0) {
+        /* The bottom-right cell is held (see the TEXT intercept): writing it
+         * scrolls the Freedom 100 immediately. Decide from what follows. */
+        if (vt->pt_hold_cell == 1) {
+            if (byte == 0x1B) {
+                vt->pt_hold_cell = 2; /* ESC seen; identify it next byte */
+                return;
+            }
+            /* Real output (shell typing/scrollback): emit the cell, scroll. */
+            vt->pt_hold_cell = 0;
+            pt_write_held(vt);
+            passthrough_byte(vt, byte);
+            return;
+        }
+        /* state 2: ESC seen after the held cell */
+        if (byte == 'T' || byte == '=') {
+            /* ESC T / ESC = : a full-screen frame tail. The cell is invisible
+             * padding - drop it (no scroll) and process the escape. The model
+             * stays at the last column with no pending wrap. */
+            vt->pt_hold_cell = 0;
+            vt->pt_state = TERM_PT_ESC;
+            passthrough_byte(vt, byte);
+            return;
+        }
+        /* Some other escape (e.g. colour): real output, emit the cell. */
+        vt->pt_hold_cell = 0;
+        pt_write_held(vt);
+        vt->pt_state = TERM_PT_ESC;
+        passthrough_byte(vt, byte);
+        return;
+    }
+
     /* One-shot newline drop after a last-column wrap CR (set in handle_c0):
      * the wrap moved the cursor to the next row already, so the LF that closes
      * the row must not advance it again. The marker survives chunk boundaries,
@@ -1054,6 +1115,16 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
          * the LF after it. Every character is written, on every row: a long
          * shell line wrapping at the bottom must scroll, not lose cells. */
         if (byte >= 0x20 && byte < 0x7F && vt->utf8_dec.len == 0) {
+            if (vt->pt_row == PT_ROWS - 1 && vt->pt_col == PT_COLS - 1 &&
+                !vt->pt_wrap) {
+                /* About to write the bottom-right cell, which scrolls the
+                 * Freedom 100 immediately. Hold it until the next byte shows
+                 * whether it is top's frame-tail padding (drop) or real shell
+                 * output (emit). See pt_hold_cell. */
+                vt->pt_hold_cell = 1;
+                vt->pt_hold_ch = byte;
+                return;
+            }
             vt->pt_past_bottom = false; /* real content: back on the screen */
             if (vt->pt_wrap) {
                 pt_fire_wrap(vt); /* long line continues past the wrap */
@@ -1310,8 +1381,22 @@ void vt100_flush(vt100_t *vt)
             pt_fire_wrap(vt);
             put(vt, '\r');
         }
+        pt_release_cell(vt);
     }
     flush_out(vt);
+}
+
+bool vt100_hold_pending(const vt100_t *vt)
+{
+    return vt->cfg.passthrough && vt->pt_hold_cell != 0;
+}
+
+void vt100_release_hold(vt100_t *vt)
+{
+    if (vt->cfg.passthrough) {
+        pt_release_cell(vt);
+        flush_out(vt);
+    }
 }
 
 void vt100_init(vt100_t *vt, const vt100_config_t *cfg, vt100_write_fn write,

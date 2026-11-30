@@ -183,6 +183,20 @@ typedef struct {
      * shell/cat/more never address past the bottom, so they are untouched. */
     bool pt_past_bottom;
 
+    /* Bottom-right cell hold. The Freedom 100 wraps immediately: writing the
+     * last column of the bottom row scrolls the screen at once (it moves the
+     * cursor to the next line to show where the next character goes). top's
+     * last process row is padded to full width, so its bottom-right cell is
+     * held until the following byte decides: an ESC T / ESC = (a full-screen
+     * frame tail) means the cell is invisible padding and is dropped; anything
+     * else emits it and the terminal scrolls normally (shell typing/output).
+     * pt_hold_cell: 1 = cell held, 2 = cell + ESC held, waiting for the byte
+     * that identifies the escape. The hold survives SSH chunk boundaries;
+     * ssh_session releases a stale hold after an idle gap so a shell that
+     * pauses on the last column still shows its character. */
+    uint8_t pt_hold_cell;
+    uint8_t pt_hold_ch;
+
     vt100_stats_t stats;
 } vt100_t;
 
@@ -196,6 +210,13 @@ void vt100_feed(vt100_t *vt, const void *data, size_t len);
 /* Finish the stream: a partial UTF-8 sequence becomes the fallback character
  * and buffered output is flushed. */
 void vt100_flush(vt100_t *vt);
+
+/* True while a bottom-right cell is held awaiting the next byte. */
+bool vt100_hold_pending(const vt100_t *vt);
+
+/* Emit a held bottom-right cell (the stream went idle, so it is real output,
+ * not a full-screen frame tail). Called by the session after an idle gap. */
+void vt100_release_hold(vt100_t *vt);
 
 void vt100_get_stats(const vt100_t *vt, vt100_stats_t *out);
 

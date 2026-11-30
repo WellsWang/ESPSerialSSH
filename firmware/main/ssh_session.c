@@ -33,6 +33,10 @@ typedef struct {
 
     int64_t last_keepalive_us;
     bool keepalive_configured;
+
+    /* Last time server bytes arrived; used to release a held bottom-right
+     * cell once the stream goes idle (a paused shell, not a frame tail). */
+    int64_t last_rx_us;
 } ssh_session_t;
 
 static ssh_session_t s_sess;
@@ -180,6 +184,7 @@ ssh_err_t ssh_session_open(const app_config_t *cfg, ssh_result_t *result)
     vt100_init(&s_sess.vt, &vcfg, uart_sink, NULL);
 
     s_sess.last_keepalive_us = esp_timer_get_time();
+    s_sess.last_rx_us = s_sess.last_keepalive_us;
     s_sess.keepalive_configured = cfg->ssh.keepalive_sec > 0;
 
     ssh_client_set_nonblocking(true);
@@ -216,6 +221,7 @@ int ssh_session_poll(void)
         if (n > 0) {
             vt100_feed(&s_sess.vt, buffer, (size_t)n);
             s_sess.rx_bytes += (uint32_t)n;
+            s_sess.last_rx_us = esp_timer_get_time();
             moved += (int)n;
             continue;
         }
@@ -227,6 +233,15 @@ int ssh_session_poll(void)
             return -2;
         }
         break;
+    }
+
+    /* A bottom-right cell is held only to see whether a full-screen frame tail
+     * follows. top's ESC T / ESC = arrives within the same burst; if the stream
+     * has been idle for a short gap the cell is real shell output, so emit it
+     * (and let the terminal scroll) rather than hide the last character. */
+    if (vt100_hold_pending(&s_sess.vt) &&
+        esp_timer_get_time() - s_sess.last_rx_us > 60000) {
+        vt100_release_hold(&s_sess.vt);
     }
 
     /* Terminal -> server. F-key macros from the Freedom 100 are rewritten to

@@ -832,12 +832,13 @@ static void test_native_last_column(void)
     }
 
     /* ------------------------------------------------------------------ */
-    /* Bottom row (index 23): firing a wrap there scrolls the screen. Every */
-    /* character is still written; only a redundant frame tail is dropped.  */
+    /* Bottom row (index 23): the Freedom 100 scrolls immediately when the   */
+    /* last column is written. Real shell output still scrolls; only top's  */
+    /* frame-tail padding cell is dropped.                                  */
 
-    /* top's frame tail: full-width bottom row, CRLF, then ESC = home. All 80
-     * characters pass; the wrap CR and its LF are dropped because the frame
-     * repositions absolutely right after - so nothing scrolls. */
+    /* Full-width bottom row closed by CRLF then home: the last cell is real
+     * (a CR follows, not a frame-tail escape) so it is emitted; the wrap CR
+     * and its LF are then dropped because the frame homes right after. */
     setup(&cfg);
     {
         char feed[128], expect[128];
@@ -849,13 +850,14 @@ static void test_native_last_column(void)
         expect[4] = '\0';
         memset(expect + 4, 'A', 80);
         strcpy(expect + 84, "\x1b=  ");
-        check(out_is(run(feed)),
+        run(feed);
+        check(out_is(expect),
               "bottom frame tail: full row kept, wrap CRLF dropped");
     }
 
     /* Shell Enter after a full-width command on the bottom row: real output
-     * follows, so the wrap CR is emitted (the terminal scrolls - scrollback)
-     * and only the CRLF partner LF is swallowed. No character is lost. */
+     * follows, so the last cell and the wrap CR are emitted (the terminal
+     * scrolls - scrollback) and only the CRLF partner LF is swallowed. */
     setup(&cfg);
     {
         char feed[128], expect[128];
@@ -867,7 +869,8 @@ static void test_native_last_column(void)
         expect[4] = '\0';
         memset(expect + 4, 'A', 80);
         strcpy(expect + 84, "\r$ ");
-        check(out_is(run(feed)),
+        run(feed);
+        check(out_is(expect),
               "bottom wrap CR before real output scrolls normally");
     }
 
@@ -884,7 +887,8 @@ static void test_native_last_column(void)
         expect[4] = '\0';
         memset(expect + 4, 'A', 80);
         strcpy(expect + 84, "\r\r\nX");
-        check(out_is(run(feed)), "second bottom newline is not swallowed");
+        run(feed);
+        check(out_is(expect), "second bottom newline is not swallowed");
     }
 
     /* An escape that is not an absolute address (a colour attribute here)
@@ -900,17 +904,19 @@ static void test_native_last_column(void)
         expect[4] = '\0';
         memset(expect + 4, 'A', 80);
         strcpy(expect + 84, "\r\x1bG4");
-        check(out_is(run(feed)), "non-address escape keeps the wrap CR");
+        run(feed);
+        check(out_is(expect), "non-address escape keeps the wrap CR");
     }
 
     /* A plain LF on the bottom row always passes through, even before an
      * escape: it is ordinary scrollback (shell, cat, more). */
     setup(&cfg);
-    check(out_is(run("\x1b=7 hi\r\n\x1b=  ")),
+    run("\x1b=7 hi\r\n\x1b=  ");
+    check(out_is("\x1b=7 hi\r\n\x1b=  "),
           "bottom plain LF is never held");
 
-    /* Typing past the bottom-right corner: the 81st character fires the wrap
-     * and scrolls - nothing is clipped on any row. */
+    /* Typing past the bottom-right corner: the last cell is held, then the
+     * next character releases it - all 81 characters pass and it scrolls. */
     setup(&cfg);
     {
         char feed[128], expect[128];
@@ -919,7 +925,8 @@ static void test_native_last_column(void)
         memset(feed + 4, 'A', 81);
         feed[85] = '\0';
         memcpy(expect, feed, 86);
-        check(out_is(run(feed)), "bottom-row typing wraps and scrolls");
+        run(feed);
+        check(out_is(expect), "bottom-row typing wraps and scrolls");
     }
 
     /* The hold survives chunk boundaries: CR in one feed, LF ESC = home in
@@ -957,7 +964,8 @@ static void test_native_last_column(void)
         expect[4] = '\0';
         memset(expect + 4, 'A', 80);
         strcpy(expect + 84, "\rZ");
-        check(out_is(run(feed)),
+        run(feed);
+        check(out_is(expect),
               "row-22 wrap lands the next char on the bottom row");
     }
 
@@ -975,10 +983,10 @@ static void test_native_phantom_row(void)
     vt100_default_config(&cfg);
     cfg.passthrough = true;
 
-    /* top's exact frame tail: full-width bottom row, ESC T, then ESC = row 24
-     * (byte '8'), CR LF, ESC T, LF, then home. The phantom addressing is
-     * clamped to row 23 and its CR/LF/ESC T/LF are dropped - no scroll, and
-     * the bottom row's content survives. */
+    /* Full-width bottom row + ESC T (the padding cell is dropped, ESC T kept
+     * since no wrap is pending), then ESC = row 24 (byte '8'), CR LF, ESC T,
+     * LF, home. The phantom addressing is clamped to row 23 and its
+     * CR/LF/ESC T/LF are dropped - no scroll, bottom content survives. */
     setup(&cfg);
     {
         char feed[128], expect[128];
@@ -988,9 +996,10 @@ static void test_native_phantom_row(void)
         strcpy(feed + 84, "\x1bT\x1b=8 \r\n\x1bT\n\x1b=  ");
         memcpy(expect, "\x1b=7 ", 4);
         expect[4] = '\0';
-        memset(expect + 4, 'A', 80);
-        strcpy(expect + 84, "\x1bT\x1b=7 \x1b=  ");
-        check(out_is(run(feed)),
+        memset(expect + 4, 'A', 79);
+        strcpy(expect + 83, "\x1bT\x1b=7 \x1b=  ");
+        run(feed);
+        check(out_is(expect),
               "phantom row tail: stepping and erase dropped, row kept");
     }
 
@@ -1010,26 +1019,28 @@ static void test_native_phantom_row(void)
     /* In-range addressing never enters the phantom state: a bottom-row CRLF
      * before text still scrolls (shell scrollback). */
     setup(&cfg);
-    check(out_is(run("\x1b=7 hi\r\nthere")),
+    run("\x1b=7 hi\r\nthere");
+    check(out_is("\x1b=7 hi\r\nthere"),
           "in-range bottom address keeps normal newlines");
 
     end_group("P10-nat5", before);
 }
 
-/* P10-nat6: ESC T fires the 910's pending wrap; on the bottom row that
- * scrolls, so top's full-width last row + ESC T must not scroll. */
+/* P10-nat6: the Freedom 100 wraps immediately on the last-column write, so
+ * top's full-width bottom row scrolls on its padding cell. That cell is held
+ * and dropped only when a frame-tail escape (ESC T / ESC =) follows. */
 static void test_native_el_wrap(void)
 {
     int before = s_failures;
-    begin_group("P10-nat6 ESC T and the bottom-row wrap");
+    begin_group("P10-nat6 bottom-right cell hold");
 
     vt100_config_t cfg;
     vt100_default_config(&cfg);
     cfg.passthrough = true;
 
     /* top's real frame tail on this server: full-width bottom row, ESC T,
-     * home. The ESC T would fire the pending wrap and scroll, so it is
-     * dropped; all 80 characters and the home survive. */
+     * home. The padding cell (80th) is dropped so nothing scrolls; ESC T is
+     * kept (no pending wrap) and erases only the last column. */
     setup(&cfg);
     {
         char feed[128], expect[128];
@@ -1039,14 +1050,14 @@ static void test_native_el_wrap(void)
         strcpy(feed + 84, "\x1bT\x1b=  ");
         memcpy(expect, "\x1b=7 ", 4);
         expect[4] = '\0';
-        memset(expect + 4, 'A', 80);
-        strcpy(expect + 84, "\x1b=  ");
-        check(out_is(run(feed)),
-              "bottom full-width row: ESC T dropped, no scroll");
+        memset(expect + 4, 'A', 79);
+        strcpy(expect + 83, "\x1bT\x1b=  ");
+        run(feed);
+        check(out_is(expect),
+              "bottom padding cell dropped before ESC T, no scroll");
     }
 
-    /* Above the bottom row the ESC T is kept (it fires the wrap there too,
-     * which is correct: the row advances and the CRLF's LF is swallowed). */
+    /* Above the bottom row nothing is held: the full row and ESC T pass. */
     setup(&cfg);
     {
         char feed[128], expect[128];
@@ -1058,14 +1069,73 @@ static void test_native_el_wrap(void)
         expect[4] = '\0';
         memset(expect + 4, 'A', 80);
         strcpy(expect + 84, "\x1bT\rZ");
-        check(out_is(run(feed)),
+        run(feed);
+        check(out_is(expect),
               "non-bottom ESC T kept, wrap advances one row");
     }
 
-    /* A short bottom row (no pending wrap) keeps its ESC T. */
+    /* A short bottom row (never reaches the last column) keeps its ESC T. */
     setup(&cfg);
-    check(out_is(run("\x1b=7 hi\x1bT\r\nx")),
+    run("\x1b=7 hi\x1bT\r\nx");
+    check(out_is("\x1b=7 hi\x1bT\r\nx"),
           "bottom row without a wrap keeps ESC T");
+
+    /* A colour escape (ESC [ ...) after the bottom-right cell is NOT a frame
+     * tail: the cell is emitted (real output) and scrolls. */
+    setup(&cfg);
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=7 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 80);
+        strcpy(feed + 84, "\x1b[31mB");
+        memcpy(expect, "\x1b=7 ", 4);
+        expect[4] = '\0';
+        memset(expect + 4, 'A', 80);
+        expect[84] = 'B'; /* SGR 31 (colour) is dropped in passthrough */
+        expect[85] = '\0';
+        run(feed);
+        check(out_is(expect), "colour escape keeps the bottom-right cell");
+    }
+
+    /* The held cell survives a chunk split and is dropped when the frame-tail
+     * escape arrives in the next feed. */
+    setup(&cfg);
+    {
+        char row[96];
+        memcpy(row, "\x1b=7 ", 4);
+        memset(row + 4, 'A', 80);
+        row[84] = '\0';
+        g_out_len = 0;
+        g_out[0] = '\0';
+        vt100_feed(&g_vt, row, strlen(row));
+        g_out[g_out_len] = '\0';
+        check(g_out_len == 83, "79 cells emitted, last cell held");
+        check(vt100_hold_pending(&g_vt), "hold pending across the chunk");
+        g_out_len = 0;
+        g_out[0] = '\0';
+        vt100_feed(&g_vt, "\x1bT\x1b=  ", 6);
+        g_out[g_out_len] = '\0';
+        check(out_is("\x1bT\x1b=  "), "split frame tail drops the held cell");
+    }
+
+    /* An idle gap releases the held cell as real output (a shell that pauses
+     * on the last column still shows its character). */
+    setup(&cfg);
+    {
+        char row[96];
+        memcpy(row, "\x1b=7 ", 4);
+        memset(row + 4, 'A', 80);
+        row[84] = '\0';
+        vt100_feed(&g_vt, row, strlen(row));
+        check(vt100_hold_pending(&g_vt), "cell held before idle release");
+        g_out_len = 0;
+        g_out[0] = '\0';
+        vt100_release_hold(&g_vt);
+        g_out[g_out_len] = '\0';
+        check(out_is("A"), "idle release emits the held cell");
+        check(!vt100_hold_pending(&g_vt), "hold cleared after release");
+    }
 
     end_group("P10-nat6", before);
 }
