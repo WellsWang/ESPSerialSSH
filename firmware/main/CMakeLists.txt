@@ -11,6 +11,7 @@ set(srcs
     "menu.c"
     "menu_port.c"
     "term_profile.c"
+    "term_input.c"
     "term_strap.c"
     "term_probe.c"
     "wifi_util.c"
@@ -32,7 +33,7 @@ endif()
 
 if(CONFIG_ESPSERIALSSH_MENU_SELFTEST)
     list(APPEND srcs "menu_test.c" "wifi_test.c" "vt100_test.c" "ssh_test.c"
-         "term_profile_test.c")
+         "term_profile_test.c" "term_input_test.c")
 endif()
 
 if(CONFIG_ESPSERIALSSH_SSH_SELFTEST)

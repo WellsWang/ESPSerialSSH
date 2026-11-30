@@ -37,6 +37,7 @@
 #include "freertos/task.h"
 #include "sdkconfig.h"
 #include "terminal_uart.h"
+#include "term_input.h"
 #include "term_probe.h"
 #include "term_strap.h"
 #include "uart_selftest.h"
@@ -390,9 +391,12 @@ void app_main(void)
     int vt100_failures = vt100_test_run();
     int ssh_failures = ssh_test_run();
     int term_failures = term_profile_test_run();
-    ESP_LOGI(TAG, "self-test: menu %d, wifi %d, vt100 %d, ssh %d, term %d failure(s)",
+    int term_input_failures = term_input_test_run();
+    ESP_LOGI(TAG,
+             "self-test: menu %d, wifi %d, vt100 %d, ssh %d, term %d, "
+             "term_input %d failure(s)",
              menu_failures, wifi_failures, vt100_failures, ssh_failures,
-             term_failures);
+             term_failures, term_input_failures);
 #endif
 
 #if CONFIG_ESPSERIALSSH_UART_SOAK

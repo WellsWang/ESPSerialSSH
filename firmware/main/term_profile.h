@@ -33,7 +33,7 @@ typedef enum {
     TERM_KEY_REDRAW,
 } term_key_t;
 
-typedef struct {
+typedef struct term_profile {
     term_profile_id_t id;
     const char *name;       /* long name for logs and the menu */
     const char *short_name; /* fits in a menu banner */

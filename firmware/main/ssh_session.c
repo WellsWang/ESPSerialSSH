@@ -9,6 +9,7 @@
 #include "libssh2.h"
 #include "ssh_client.h"
 #include "terminal_uart.h"
+#include "term_input.h"
 #include "term_profile.h"
 #include "vt100.h"
 #include "wifi_manager.h"
@@ -21,6 +22,7 @@
 typedef struct {
     LIBSSH2_CHANNEL *channel;
     vt100_t vt;
+    term_input_t tin; /* rewrites the Freedom 100 F-key macros */
 
     uint8_t tx[TX_BUFFER_SIZE];
     size_t tx_len;
@@ -146,6 +148,8 @@ ssh_err_t ssh_session_open(const app_config_t *cfg, ssh_result_t *result)
                    : (cfg->serial.rows > 0 ? (int)cfg->serial.rows : 24);
     const char *term = profile->term;
 
+    term_input_init(&s_sess.tin, profile);
+
     if (libssh2_channel_request_pty_ex(s_sess.channel, term, (unsigned)strlen(term),
                                        NULL, 0, cols, rows, 0, 0) != 0) {
         ESP_LOGE(TAG, "PTY request failed");
@@ -225,16 +229,20 @@ int ssh_session_poll(void)
         break;
     }
 
-    /* Terminal -> server. */
+    /* Terminal -> server. F-key macros from the Freedom 100 are rewritten to
+     * standard sequences before they reach the channel. */
     uint8_t input[128];
     size_t got = terminal_uart_read(input, sizeof(input), 0);
     if (got > 0) {
+        char converted[512];
+        size_t n = term_input_feed(&s_sess.tin, input, got, converted,
+                                   sizeof(converted));
         size_t space = sizeof(s_sess.tx) - s_sess.tx_len;
-        size_t copy = got < space ? got : space;
-        memcpy(s_sess.tx + s_sess.tx_len, input, copy);
+        size_t copy = n < space ? n : space;
+        memcpy(s_sess.tx + s_sess.tx_len, converted, copy);
         s_sess.tx_len += copy;
-        if (copy < got) {
-            s_sess.tx_dropped += (uint32_t)(got - copy);
+        if (copy < n) {
+            s_sess.tx_dropped += (uint32_t)(n - copy);
         }
     }
 

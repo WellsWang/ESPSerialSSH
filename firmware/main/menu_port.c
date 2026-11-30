@@ -19,6 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "terminal_uart.h"
+#include "term_input.h"
 #include "term_strap.h"
 #include "logbuf.h"
 #include "ssh_client.h"
@@ -91,6 +92,10 @@ static int map_term_key(term_key_t key)
 static uint8_t s_key_raw[KEY_RAW_MAX];
 static uint8_t s_key_raw_len;
 
+/* A byte read ahead while deciding whether ^A starts an F-key macro. */
+static uint8_t s_pending_byte;
+static bool s_has_pending;
+
 static void key_raw_reset(void)
 {
     s_key_raw_len = 0;
@@ -118,10 +123,36 @@ static int read_key(const term_profile_t *profile, uint32_t timeout_ms)
     uint8_t ch;
 
     key_raw_reset();
-    if (terminal_uart_read(&ch, 1, pdMS_TO_TICKS(timeout_ms)) == 0) {
+    if (s_has_pending) {
+        ch = s_pending_byte;
+        s_has_pending = false;
+        key_raw_add(ch);
+    } else if (terminal_uart_read(&ch, 1, pdMS_TO_TICKS(timeout_ms)) == 0) {
         return MENU_KEY_NONE;
+    } else {
+        key_raw_add(ch);
     }
-    key_raw_add(ch);
+
+    /* The Freedom 100 F-keys arrive as ^A + @..I (+ a closing CR). The menu
+     * has no function-key actions, so recognise and swallow the whole macro
+     * instead of letting it open pages by accident. */
+    if (profile->native && ch == 0x01) {
+        uint8_t marker;
+        if (key_read(&marker, KEY_ESC_GAP_MS)) {
+            if (term_input_fkey_from_bytes(0x01, marker) > 0) {
+                uint8_t cr;
+                if (key_read(&cr, KEY_ESC_GAP_MS) && cr != 0x0D) {
+                    s_pending_byte = cr;
+                    s_has_pending = true;
+                }
+                s_key_raw_len = 0; /* known key: no probe line */
+                return MENU_KEY_NONE;
+            }
+            s_pending_byte = marker;
+            s_has_pending = true;
+        }
+        return MENU_KEY_NONE; /* lone ^A stays unmapped */
+    }
 
     if (ch == 0x1B) {
         uint8_t first;
