@@ -204,6 +204,12 @@ static void handle_c0(vt100_t *vt, uint8_t byte)
          * "index" (down one row, same column), and expanding it to CRLF would
          * break their cursor tracking. The same goes for ^K/^L, which the 910
          * reads as cursor up/right, and ^Z, which clears the screen. */
+        if (vt->pt_past_bottom && (byte == 0x0D || byte == 0x0A)) {
+            /* Phantom-row newline (see pt_past_bottom): the app addressed a
+             * row below the screen; stepping it would scroll the physical
+             * display. Drop it - the frame repositions absolutely next. */
+            return;
+        }
         switch (byte) {
         case 0x08: /* BS: cursor left */
             if (vt->pt_col > 0) {
@@ -236,6 +242,7 @@ static void handle_c0(vt100_t *vt, uint8_t byte)
         case 0x0B: /* VT: TVI910 cursor up */
             if (vt->pt_row > 0) {
                 vt->pt_row--;
+                vt->pt_past_bottom = false; /* moved back onto the screen */
             }
             break;
         case 0x0C: /* FF: TVI910 cursor right */
@@ -272,6 +279,7 @@ static void handle_c0(vt100_t *vt, uint8_t byte)
             vt->pt_wrap = false;
             vt->pt_drop_lf = false;
             vt->pt_hold_cr = 0;
+            vt->pt_past_bottom = false;
             break;
         default:
             break;
@@ -777,6 +785,9 @@ static uint8_t pt_addr_byte(int value, int max)
 
 static void pt_emit_cup(vt100_t *vt, int row, int col)
 {
+    /* An absolute address below the screen parks the cursor on a phantom row
+     * (top's frame tail); remember it so the following stepping is dropped. */
+    vt->pt_past_bottom = (row >= PT_ROWS);
     pt_clamp(&row, &col);
     vt->pt_row = row;
     vt->pt_col = col;
@@ -944,6 +955,7 @@ static void pt_csi_byte(vt100_t *vt, uint8_t byte)
      * a private marker is an ANSI CSI. */
     if (vt->pt_params_len == 0 && byte >= 0x20 && byte <= 0x2F) {
         int row = pt_addr_value(byte);
+        vt->pt_past_bottom = (row >= PT_ROWS);
         if (row >= PT_ROWS) {
             row = PT_ROWS - 1;
         }
@@ -1042,6 +1054,7 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
          * the LF after it. Every character is written, on every row: a long
          * shell line wrapping at the bottom must scroll, not lose cells. */
         if (byte >= 0x20 && byte < 0x7F && vt->utf8_dec.len == 0) {
+            vt->pt_past_bottom = false; /* real content: back on the screen */
             if (vt->pt_wrap) {
                 pt_fire_wrap(vt); /* long line continues past the wrap */
             }
@@ -1082,6 +1095,17 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
             put(vt, (char)byte);
             vt->pt_state = TERM_PT_TEXT;
             return;
+        case 'T': /* el: erase to end of line */
+        case 'Y': /* ed: erase to end of screen */
+            if (vt->pt_past_bottom) {
+                /* Erasing the phantom row would wipe the real bottom row. */
+                vt->pt_state = TERM_PT_TEXT;
+                return;
+            }
+            put(vt, 0x1B);
+            put(vt, (char)byte);
+            vt->pt_state = TERM_PT_TEXT;
+            return;
         default:
             /* TVI910 sequences are ESC + one byte (ESC T, ESC Y, ESC E, ...).
              * Emit both; the bytes that follow are ordinary text. */
@@ -1102,6 +1126,7 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
     case TERM_PT_CUP_ROW:
     {
         int row = pt_addr_value(byte);
+        vt->pt_past_bottom = (row >= PT_ROWS);
         if (row >= PT_ROWS) {
             row = PT_ROWS - 1;
         }

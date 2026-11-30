@@ -171,6 +171,18 @@ typedef struct {
     bool pt_drop_lf;
     uint8_t pt_hold_cr;
 
+    /* Phantom-row state. top pads its process list to the full screen and,
+     * when the last row lands on the bottom, addresses the row BELOW the
+     * screen (ESC = row 24) to park/clear a phantom line, then steps it with
+     * CR LF and erases it (ESC T). Clamped to the bottom row, that LF scrolls
+     * the physical screen and the erase wipes the last process row - the
+     * probabilistic one-line scroll. While an absolute address requested a
+     * row past the bottom, the cursor is "off screen": CR/LF/ESC T/ESC Y
+     * there have no valid target and are dropped until the app re-enters the
+     * screen (an in-range address, a clear, or a real character write). The
+     * shell/cat/more never address past the bottom, so they are untouched. */
+    bool pt_past_bottom;
+
     vt100_stats_t stats;
 } vt100_t;
 

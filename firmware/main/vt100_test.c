@@ -964,6 +964,58 @@ static void test_native_last_column(void)
     end_group("P10-nat4", before);
 }
 
+/* P10-nat5: an absolute address below the screen (top's phantom frame-tail
+ * row) must not scroll or erase the real bottom row. */
+static void test_native_phantom_row(void)
+{
+    int before = s_failures;
+    begin_group("P10-nat5 phantom row below the screen");
+
+    vt100_config_t cfg;
+    vt100_default_config(&cfg);
+    cfg.passthrough = true;
+
+    /* top's exact frame tail: full-width bottom row, ESC T, then ESC = row 24
+     * (byte '8'), CR LF, ESC T, LF, then home. The phantom addressing is
+     * clamped to row 23 and its CR/LF/ESC T/LF are dropped - no scroll, and
+     * the bottom row's content survives. */
+    setup(&cfg);
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=7 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 80);
+        strcpy(feed + 84, "\x1bT\x1b=8 \r\n\x1bT\n\x1b=  ");
+        memcpy(expect, "\x1b=7 ", 4);
+        expect[4] = '\0';
+        memset(expect + 4, 'A', 80);
+        strcpy(expect + 84, "\x1bT\x1b=7 \x1b=  ");
+        check(out_is(run(feed)),
+              "phantom row tail: stepping and erase dropped, row kept");
+    }
+
+    /* A real character write re-enters the screen: afterwards newlines behave
+     * normally again (the phantom state does not leak). */
+    setup(&cfg);
+    run("\x1b=8 \r\nX\r\nY");
+    check(out_is("\x1b=7 X\r\nY"),
+          "phantom state clears on a real write");
+
+    /* The ANSI path is protected too: CSI 25;1H addresses past the bottom. */
+    setup(&cfg);
+    run("\x1b[25;1H\r\n\x1bT\n\x1b[H");
+    check(out_is("\x1b=7 \x1b=  "),
+          "ANSI out-of-range CUP parks on the phantom row");
+
+    /* In-range addressing never enters the phantom state: a bottom-row CRLF
+     * before text still scrolls (shell scrollback). */
+    setup(&cfg);
+    check(out_is(run("\x1b=7 hi\r\nthere")),
+          "in-range bottom address keeps normal newlines");
+
+    end_group("P10-nat5", before);
+}
+
 int vt100_test_run(void)
 {
     s_checks = 0;
@@ -994,6 +1046,7 @@ int vt100_test_run(void)
     test_native_translate();
     test_native_controls();
     test_native_last_column();
+    test_native_phantom_row();
     test_throughput();
 
     printf("[vt100-test] %d checks, %d failure(s): %s\n", s_checks, s_failures,
