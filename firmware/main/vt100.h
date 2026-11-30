@@ -99,16 +99,16 @@ typedef enum {
  *
  * Those pass through (with the cursor model kept in sync), while ANSI CSI
  * sequences are translated into the same primitives so hard-coded ANSI
- * programs also work. ESC ] is ambiguous with ANSI OSC, so the byte after it
- * is held until the next one decides (digit + ';' = OSC, otherwise hpa). */
+ * programs also work. ESC ] is ambiguous with ANSI OSC, so up to four digits
+ * are held until the next byte decides: ';' means OSC (e.g. OSC 0/1337/3008),
+ * anything else means the digits were text after an hpa. */
 typedef enum {
     TERM_PT_TEXT = 0,
     TERM_PT_ESC,
     TERM_PT_CSI,        /* ESC [ ... final: ANSI CSI, or TVI910 vpa */
     TERM_PT_CUP_ROW,    /* ESC = row: one address byte, then the column */
     TERM_PT_CUP_COL,
-    TERM_PT_HPA,        /* ESC ] : first byte held, OSC or hpa */
-    TERM_PT_HPA2,
+    TERM_PT_HPA,        /* ESC ] : numeric command digits, or one hpa byte */
     TERM_PT_ATTR,       /* ESC G : one attribute byte follows */
     TERM_PT_OSC,        /* ESC ] ... BEL or ESC \ terminates */
     TERM_PT_DCS,        /* ESC P/X/^/_ ... ESC \ terminates */
@@ -144,7 +144,8 @@ typedef struct {
      * itself: ESC =, ESC ] and the ADM-3A control characters all move it. */
     char pt_params[16];   /* CSI parameters since ESC [ */
     size_t pt_params_len;
-    uint8_t pt_pending;   /* first byte of a possible ESC ] hpa / OSC */
+    char pt_osc[5];       /* digits of a possible OSC command (0..4 chars) */
+    uint8_t pt_osc_len;
     int pt_row;           /* 0-based cursor row in the emulation model */
     int pt_col;           /* 0-based cursor column */
 

@@ -749,6 +749,19 @@ static void pt_emit_cup(vt100_t *vt, int row, int col)
     put(vt, (char)pt_addr_byte(col, PT_COLS - 1));
 }
 
+static void pt_emit_hpa(vt100_t *vt, int col)
+{
+    if (col < 0) {
+        col = 0;
+    } else if (col >= PT_COLS) {
+        col = PT_COLS - 1;
+    }
+    vt->pt_col = col;
+    put(vt, 0x1B);
+    put(vt, ']');
+    put(vt, (char)pt_addr_byte(col, PT_COLS - 1));
+}
+
 /* One text cell was written to the terminal: advance the column and wrap. */
 static void pt_advance(vt100_t *vt)
 {
@@ -999,28 +1012,38 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
     }
 
     case TERM_PT_HPA:
-        vt->pt_pending = byte;
-        vt->pt_state = TERM_PT_HPA2;
-        return;
-
-    case TERM_PT_HPA2:
-        if (vt->pt_pending >= '0' && vt->pt_pending <= '9' && byte == ';') {
-            /* ANSI OSC (window title and friends): consume to BEL / ESC \. */
+        if (byte >= '0' && byte <= '9' &&
+            vt->pt_osc_len < sizeof(vt->pt_osc) - 1) {
+            vt->pt_osc[vt->pt_osc_len++] = (char)byte;
+            return;
+        }
+        if (byte == ';' && vt->pt_osc_len > 0) {
+            /* ANSI OSC: 0/7/8/133/1337/3008/... consume to BEL or ESC \. */
+            vt->pt_osc_len = 0;
             vt->pt_state = TERM_PT_OSC;
             return;
         }
-        {
-            int col = pt_addr_value(vt->pt_pending);
-            if (col >= PT_COLS) {
-                col = PT_COLS - 1;
-            }
-            vt->pt_col = col;
-            put(vt, 0x1B);
-            put(vt, ']');
-            put(vt, (char)pt_addr_byte(col, PT_COLS - 1));
+        if (vt->pt_osc_len == 0) {
+            /* Not an OSC: ESC ] is the 910's horizontal position. */
+            pt_emit_hpa(vt, pt_addr_value(byte));
+            vt->pt_state = TERM_PT_TEXT;
+            return;
         }
-        vt->pt_state = TERM_PT_TEXT;
-        passthrough_byte(vt, byte); /* the byte was text after the hpa */
+        {
+            /* The held digits were text that followed an hpa; the first digit
+             * was the column address. Emit the hpa, then replay the rest. */
+            uint8_t first = (uint8_t)vt->pt_osc[0];
+            uint8_t saved[sizeof(vt->pt_osc)];
+            uint8_t saved_len = (uint8_t)(vt->pt_osc_len - 1);
+            memcpy(saved, vt->pt_osc + 1, saved_len);
+            vt->pt_osc_len = 0;
+            pt_emit_hpa(vt, pt_addr_value(first));
+            vt->pt_state = TERM_PT_TEXT;
+            for (uint8_t i = 0; i < saved_len; i++) {
+                passthrough_byte(vt, saved[i]);
+            }
+            passthrough_byte(vt, byte);
+        }
         return;
 
     case TERM_PT_ATTR:
@@ -1119,6 +1142,7 @@ void vt100_flush(vt100_t *vt)
     if (vt->cfg.passthrough) {
         /* Drop whatever a truncated ANSI sequence left behind. */
         vt->pt_state = TERM_PT_TEXT;
+        vt->pt_osc_len = 0;
     }
     flush_out(vt);
 }
@@ -1137,7 +1161,7 @@ void vt100_init(vt100_t *vt, const vt100_config_t *cfg, vt100_write_fn write,
     vt->state = VT100_STATE_GROUND;
     vt->pt_state = TERM_PT_TEXT;
     vt->pt_params_len = 0;
-    vt->pt_pending = 0;
+    vt->pt_osc_len = 0;
     vt->pt_row = 0;
     vt->pt_col = 0;
     utf8_decoder_reset(&vt->utf8_dec);

@@ -691,6 +691,30 @@ static void test_native_controls(void)
     check(out_is(run("\x1b]0;title\x07Z")), "OSC consumed");
     check(strcmp(g_out, "Z") == 0, "OSC leaves only text");
 
+    /* systemd/VTE shell integration sends OSC 3008 with a four-digit command
+     * number; it must be swallowed whole, not played back as text. */
+    setup(&cfg);
+    check(out_is(run("\x1b]3008;start=82830fed-e5f5-4721;machineid=1f109ab;"
+                     "user=wells;hostname=loongheart\x07Z")),
+          "OSC 3008 consumed");
+    check(strcmp(g_out, "Z") == 0, "OSC 3008 leaves only text");
+
+    /* The same payload terminated by ST (ESC \) instead of BEL. */
+    setup(&cfg);
+    check(out_is(run("\x1b]3008;start=abc\x1b\\Z")), "OSC 3008 ST consumed");
+    check(strcmp(g_out, "Z") == 0, "OSC 3008 ST leaves only text");
+
+    /* Hyperlinks and titles use the shorter command numbers too. */
+    setup(&cfg);
+    check(out_is(run("\x1b]8;;http://example\x07Z")), "OSC 8 consumed");
+    check(strcmp(g_out, "Z") == 0, "OSC 8 leaves only text");
+
+    /* hpa immediately followed by text digits: the first digit was the column
+     * address, the rest are text and must be replayed, not swallowed. */
+    setup(&cfg);
+    check(out_is(run("\x1b]576x")), "hpa + digits");
+    check(strcmp(g_out, "\x1b]576x") == 0, "hpa + digits bytes");
+
     /* The ESC G attribute byte belongs to the sequence, not to the text. */
     setup(&cfg);
     check(out_is(run("\x1bG4AB")), "attribute passes");
