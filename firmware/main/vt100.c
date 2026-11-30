@@ -856,7 +856,9 @@ static void pt_write_held(vt100_t *vt)
 }
 
 /* Emit a held bottom-right cell because no frame tail followed (idle gap or
- * end of stream): it is real output, so the terminal scrolls normally. */
+ * end of stream): it is real output, so the terminal scrolls normally. A cell
+ * + CR with no deciding byte means the stream stalled on an in-place redraw:
+ * the filler cell is dropped and the cursor returns to column 0. */
 static void pt_release_cell(vt100_t *vt)
 {
     uint8_t state = vt->pt_hold_cell;
@@ -864,6 +866,11 @@ static void pt_release_cell(vt100_t *vt)
         return;
     }
     vt->pt_hold_cell = 0;
+    if (state == 3) {
+        vt->pt_col = 0;
+        put(vt, '\r');
+        return;
+    }
     pt_write_held(vt);
     if (state == 2) {
         put(vt, 0x1B); /* the ESC already seen; its byte follows later */
@@ -1022,12 +1029,35 @@ static void pt_csi_byte(vt100_t *vt, uint8_t byte)
  *   - private modes, queries, and OSC/DCS/APC/PM payloads are consumed */
 static void passthrough_byte(vt100_t *vt, uint8_t byte)
 {
+    if (vt->pt_hold_cell == 3) {
+        /* Held cell + CR: a bare CR is an in-place redraw (a progress bar
+         * re-prints from column 0), so the held cell was the line's full-width
+         * filler - drop it, replay the CR (back to column 0), no scroll. A
+         * real CRLF (the pty newline: shell Enter after a full-width command,
+         * cat/more scrollback) is a genuine line break: emit the cell and let
+         * the wrap fire, exactly as before. */
+        if (byte == 0x0A) {
+            vt->pt_hold_cell = 0;
+            pt_write_held(vt);
+            passthrough_byte(vt, 0x0D);
+            passthrough_byte(vt, 0x0A);
+        } else {
+            vt->pt_hold_cell = 0;
+            passthrough_byte(vt, 0x0D); /* the CR we consumed */
+            passthrough_byte(vt, byte);
+        }
+        return;
+    }
     if (vt->pt_hold_cell != 0) {
         /* The bottom-right cell is held (see the TEXT intercept): writing it
          * scrolls the Freedom 100 immediately. Decide from what follows. */
         if (vt->pt_hold_cell == 1) {
             if (byte == 0x1B) {
                 vt->pt_hold_cell = 2; /* ESC seen; identify it next byte */
+                return;
+            }
+            if (byte == 0x0D) {
+                vt->pt_hold_cell = 3; /* CR seen; LF decides newline-vs-redraw */
                 return;
             }
             /* Real output (shell typing/scrollback): emit the cell, scroll. */

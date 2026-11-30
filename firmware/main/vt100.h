@@ -190,10 +190,13 @@ typedef struct {
      * held until the following byte decides: an ESC T / ESC = (a full-screen
      * frame tail) means the cell is invisible padding and is dropped; anything
      * else emits it and the terminal scrolls normally (shell typing/output).
-     * pt_hold_cell: 1 = cell held, 2 = cell + ESC held, waiting for the byte
-     * that identifies the escape. The hold survives SSH chunk boundaries;
-     * ssh_session releases a stale hold after an idle gap so a shell that
-     * pauses on the last column still shows its character. */
+     * pt_hold_cell: 1 = cell held, 2 = cell + ESC held (identify the escape),
+     * 3 = cell + CR held (the next byte decides: LF is a real newline, so the
+     * cell is emitted and the line wraps; anything else is an in-place redraw
+     * - a progress bar re-prints from column 0 - so the filler cell is
+     * dropped and the bar redraws without scrolling). The hold survives SSH
+     * chunk boundaries; ssh_session releases a stale hold after an idle gap
+     * so a shell that pauses on the last column still shows its character. */
     uint8_t pt_hold_cell;
     uint8_t pt_hold_ch;
 

@@ -88,6 +88,15 @@ int utf8_decode_push(utf8_decoder_t *dec, uint8_t byte, uint32_t *cp)
 const char *charset_strip_accent(uint32_t cp)
 {
     switch (cp) {
+    /* Common Unicode punctuation from C.UTF-8 boxes (apt, dpkg, editors):
+     * smart quotes, dashes, the ellipsis and the middle dot map to their
+     * ASCII form instead of the generic replacement character. */
+    case 0x2018: case 0x2019: case 0x201A: case 0x201B: return "'";
+    case 0x201C: case 0x201D: case 0x201E: case 0x201F: return "\"";
+    case 0x2013: case 0x2014: case 0x2015: return "-";
+    case 0x2026: return "...";
+    case 0x00B7: return ".";
+
     case 0x00A0: return " "; /* no-break space */
     case 0x00C0: case 0x00C1: case 0x00C2: case 0x00C3: case 0x00C4:
     case 0x00C5: return "A";

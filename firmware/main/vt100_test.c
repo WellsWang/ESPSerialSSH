@@ -165,6 +165,26 @@ static void test_accents(void)
     end_group("P5-T04", before);
 }
 
+static void test_smart_punctuation(void)
+{
+    int before = s_failures;
+    begin_group("P5-T04b Unicode punctuation maps to ASCII (apt/dpkg)");
+
+    setup(NULL);
+    check(strcmp(run("\xE2\x80\x98" "btop" "\xE2\x80\x99"), "'btop'") == 0,
+          "single smart quotes become apostrophes");
+    check(strcmp(run("\xE2\x80\x9Cquoted\xE2\x80\x9D"), "\"quoted\"") == 0,
+          "double smart quotes become straight quotes");
+    check(strcmp(run("\xE2\x80\x93\xE2\x80\x94"), "--") == 0,
+          "en and em dashes become hyphens");
+    check(strcmp(run("\xE2\x80\xA6\xE2\x80\xA6"), "......") == 0,
+          "ellipsis becomes three dots");
+    check(strcmp(run("(Reading database \xE2\x80\xA6 5%"), "(Reading database ... 5%") == 0,
+          "dpkg database progress line reads correctly");
+
+    end_group("P5-T04b", before);
+}
+
 static void test_wide_chars(void)
 {
     int before = s_failures;
@@ -929,9 +949,11 @@ static void test_native_last_column(void)
         check(out_is(expect), "bottom-row typing wraps and scrolls");
     }
 
-    /* The hold survives chunk boundaries: CR in one feed, LF ESC = home in
-     * the next - the frame tail is still recognised and dropped. (Feeds are
-     * not flushed here: the firmware only flushes when the session closes.) */
+    /* The cell + wrap-CR hold survives chunk boundaries: CR in one feed, LF
+     * ESC = home in the next is a full-screen frame tail. The CRLF is a real
+     * newline, so the held cell is fired (the 80th cell is real content) and
+     * the screen scrolls once; the ESC = then drops the redundant wrap CR so
+     * the frame does not scroll twice. */
     setup(&cfg);
     {
         char row[96];
@@ -943,12 +965,13 @@ static void test_native_last_column(void)
         g_out[0] = '\0';
         vt100_feed(&g_vt, row, strlen(row));
         g_out[g_out_len] = '\0';
-        check(g_out_len == 84, "bottom row + address only, CR held");
+        check(g_out_len == 83, "79 cells emitted, last cell + CR held");
+        check(vt100_hold_pending(&g_vt), "cell+CR hold survives the chunk");
         g_out_len = 0;
         g_out[0] = '\0';
         vt100_feed(&g_vt, "\n\x1b=  ", 5);
         g_out[g_out_len] = '\0';
-        check(out_is("\x1b=  "), "split frame tail: CRLF dropped");
+        check(out_is("A\x1b=  "), "split frame tail: cell fired, CR dropped");
     }
 
     /* A full-width row above the bottom wraps exactly one row: the CR fires
@@ -1137,6 +1160,83 @@ static void test_native_el_wrap(void)
         check(!vt100_hold_pending(&g_vt), "hold cleared after release");
     }
 
+    /* A bare CR after the bottom-right cell is an in-place redraw (apt's
+     * man-db / needrestart progress bars are full-width 80-column lines
+     * redrawn from column 0): the filler cell is dropped, the CR returns to
+     * column 0 and the next text re-prints - no scroll. */
+    setup(&cfg);
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=7 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 80);
+        strcpy(feed + 84, "\rX");
+        memcpy(expect, "\x1b=7 ", 4);
+        expect[4] = '\0';
+        memset(expect + 4, 'A', 79);
+        strcpy(expect + 83, "\rX");
+        run(feed);
+        check(out_is(expect), "bottom cell + bare CR: redraw drops, no scroll");
+    }
+
+    /* A real CRLF after the bottom-right cell is a genuine line break (shell
+     * Enter after a full-width command): the cell is emitted, the wrap fires
+     * and the terminal scrolls, then the prompt lands at column 0. */
+    setup(&cfg);
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=7 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 80);
+        strcpy(feed + 84, "\r\n$ ");
+        memcpy(expect, "\x1b=7 ", 4);
+        expect[4] = '\0';
+        memset(expect + 4, 'A', 80);
+        strcpy(expect + 84, "\r$ ");
+        run(feed);
+        check(out_is(expect), "bottom cell + CRLF: real newline scrolls");
+    }
+
+    /* The cell + CR hold survives a chunk split, and an idle release on it
+     * drops the filler cell and returns to column 0 (stalled redraw). */
+    setup(&cfg);
+    {
+        char row[96];
+        memcpy(row, "\x1b=7 ", 4);
+        memset(row + 4, 'A', 80);
+        row[84] = '\0';
+        strcat(row, "\r");
+        vt100_feed(&g_vt, row, strlen(row));
+        check(vt100_hold_pending(&g_vt), "cell+CR held across the chunk");
+        g_out_len = 0;
+        g_out[0] = '\0';
+        vt100_release_hold(&g_vt);
+        g_out[g_out_len] = '\0';
+        check(out_is("\r"), "idle release on cell+CR drops the cell");
+        check(!vt100_hold_pending(&g_vt), "cell+CR hold cleared");
+    }
+
+    /* The bottom-right cell followed by CR then a printable in the NEXT feed
+     * redraws in place across the chunk boundary. */
+    setup(&cfg);
+    {
+        char row[96];
+        memcpy(row, "\x1b=7 ", 4);
+        memset(row + 4, 'A', 80);
+        row[84] = '\0';
+        strcat(row, "\r");
+        g_out_len = 0;
+        g_out[0] = '\0';
+        vt100_feed(&g_vt, row, strlen(row));
+        g_out[g_out_len] = '\0';
+        check(g_out_len == 83, "79 cells emitted, cell+CR held");
+        g_out_len = 0;
+        g_out[0] = '\0';
+        vt100_feed(&g_vt, "X", 1);
+        g_out[g_out_len] = '\0';
+        check(out_is("\rX"), "split redraw: held cell dropped, CR home, text");
+    }
+
     end_group("P10-nat6", before);
 }
 
@@ -1151,6 +1251,7 @@ int vt100_test_run(void)
     test_utf8();
     test_invalid_utf8();
     test_accents();
+    test_smart_punctuation();
     test_wide_chars();
     test_dec_graphics();
     test_sgr();
