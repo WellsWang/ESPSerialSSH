@@ -434,17 +434,23 @@ static void clear_screen(void)
     }
 }
 
-/* Troubleshooting aid: show the raw bytes of a key the menu did not map, so a
- * non-standard keyboard encoding can be read straight off the status line. */
+/* Troubleshooting aid: show the raw bytes of an unrecognised key on the
+ * status line, so a non-standard keyboard encoding can be read. */
+static void format_key_hex(char *out, size_t cap)
+{
+    size_t off = 0;
+
+    for (uint8_t i = 0; i < s_key_raw_len && off + 3 < cap; i++) {
+        off += (size_t)snprintf(out + off, cap - off, "%s%02X",
+                                i == 0 ? "" : " ", s_key_raw[i]);
+    }
+}
+
 static void show_key_probe(void)
 {
     char hex[KEY_RAW_MAX * 3];
-    size_t off = 0;
 
-    for (uint8_t i = 0; i < s_key_raw_len && off + 3 < sizeof(hex); i++) {
-        off += (size_t)snprintf(hex + off, sizeof(hex) - off, "%s%02X",
-                                i == 0 ? "" : " ", s_key_raw[i]);
-    }
+    format_key_hex(hex, sizeof(hex));
     snprintf(s_menu.status, sizeof(s_menu.status), "key: %s", hex);
     draw(false);
 }
@@ -550,8 +556,6 @@ static void run_menu_session(bool factory_reset)
             } else if (key >= 0x20 && key < 0x7F &&
                        (s_menu.state == MENU_STATE_MAIN ||
                         s_menu.state == MENU_STATE_PAGE)) {
-                /* A stray printable byte in a list (for example a lost ESC
-                 * prefix) is also worth showing. */
                 show_key_probe();
             }
         }

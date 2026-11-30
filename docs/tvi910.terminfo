@@ -5,19 +5,23 @@
 #     tic tvi910.terminfo
 # (writes ~/.terminfo/t/tvi910), then start a fresh SSH session.
 #
-# The F1..F10 entries must match what the device sends: the firmware rewrites
-# the Freedom 100's ^A @..I F-key macros into these standard sequences before
-# they reach the SSH channel, so ncurses/readline/htop see real function keys.
+# The arrow entries (kcuu1/kcud1/kcub1/kcuf1) and the F1..F10 entries must
+# match what the device sends: the firmware rewrites the Freedom 100's raw
+# ^K/^V/^H/^L arrows into ESC [ A-D and its ^A @..I F-key macros into these
+# standard sequences before they reach the SSH channel, so
+# ncurses/readline/vim/htop see real keys. RUB OUT (DEL) is rewritten to the
+# backspace byte, matching kbs.
 
 tvi910|TeleVideo 910,
 	am, xenl,
 	cols#80, it#8, lines#24,
 	bel=^G, clear=^Z, cr=\r, cud1=\n,
-	cub1=^H, cuf1=^L, cuu1=^K, kbs=\b,
+	cub1=^H, cuf1=^L, cuu1=^K, kbs=^H,
 	home=\E=^A^A, cup=\E=%p1%' '%+%c%p2%' '%+%c,
 	hpa=\E]%p1%' '%+%c, vpa=\E[%p1%' '%+%c,
 	el=\ET, ed=\EY,
 	smso=\EG4, rmso=\EG0,
+	kcuu1=\E[A, kcud1=\E[B, kcub1=\E[D, kcuf1=\E[C,
 	kf1=\EOP, kf2=\EOQ, kf3=\EOR, kf4=\EOS,
 	kf5=\E[15~, kf6=\E[17~, kf7=\E[18~, kf8=\E[19~,
 	kf9=\E[20~, kf10=\E[21~,

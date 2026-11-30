@@ -709,6 +709,10 @@ static void test_tv910_profile(void)
           "TVI910 ^V = down");
     check(term_profile_key_special(tv, 0x0C) == TERM_KEY_RIGHT,
           "TVI910 ^L = right");
+    check(term_profile_key_special(tv, 0x08) == TERM_KEY_LEFT,
+          "TVI910 ^H = left");
+    check(term_profile_key_special(tv, 0x7F) == TERM_KEY_BACKSPACE,
+          "TVI910 RUB OUT = backspace");
     check(term_profile_key_special(tv, 0x12) == TERM_KEY_REDRAW,
           "TVI910 ^R = repaint");
 

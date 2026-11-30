@@ -1,16 +1,19 @@
 /*
  * Terminal input translation.
  *
- * The Freedom 100 in TeleVideo 910 mode does not send real function keys.
- * Its F1..F10 keys transmit a two-byte macro - SOH followed by an uppercase
- * marker (@ .. I for F1 .. F10) - and the macro is closed by a carriage
- * return. In a plain shell that comes out as "^A@" plus Enter, which htop
- * and friends cannot use.
+ * The Freedom 100 in TeleVideo 910 mode does not send standard keyboard
+ * sequences. Its arrows are the control bytes ^K (up), ^V (down), ^H (left)
+ * and ^L (right), its F1..F10 keys transmit an SOH + uppercase marker macro
+ * (^A @..I, closed by a carriage return), and RUB OUT is DEL. On a plain
+ * shell that shows up as control characters and "letters plus Enter" that
+ * htop and vi cannot use.
  *
- * This module rewrites those macros into standard ECMA-48 / xterm function
- * keys (F1-F4 = ESC O P..S, F5-F10 = ESC [ 15~..21~) before they reach the
- * SSH channel. The matching kf1..kf10 capabilities live in the tvi910
- * terminfo, so ncurses/readline/htop see the real F-keys. Everything else
+ * This module rewrites those bytes into the standard sequences a 104-key
+ * keyboard produces: arrows become ESC [ A-D, RUB OUT becomes the backspace
+ * byte 0x08, and F1-F10 become xterm function keys (F1-F4 = ESC O P..S,
+ * F5-F10 = ESC [ 15~..21~) before they reach the SSH channel. The matching
+ * kcuu1/kcud1/kcub1/kcuf1 and kf1..kf10 capabilities live in the tvi910
+ * terminfo, so ncurses/readline/vim/htop see real keys. Everything else
  * passes through byte for byte. The module is pure C and unit-tested on a PC.
  */
 

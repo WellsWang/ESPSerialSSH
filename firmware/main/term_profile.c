@@ -72,8 +72,9 @@ term_key_t term_profile_key_special(const term_profile_t *profile, uint8_t ch)
             return TERM_KEY_DOWN;
         case 0x0C: /* ^L */
             return TERM_KEY_RIGHT;
-        case 0x08: /* ^H */
-        case 0x7F:
+        case 0x08: /* ^H: the left arrow (and the BS key share this code) */
+            return TERM_KEY_LEFT;
+        case 0x7F: /* RUB OUT is the usable backspace on this keyboard */
             return TERM_KEY_BACKSPACE;
         case 0x0D: /* CR */
             return TERM_KEY_ENTER;

@@ -84,6 +84,22 @@ int term_input_test_run(void)
     check(feed_is(&in, (const uint8_t *)"\x01I\x0d", 3, "\x1b[21~", 5),
           "F10 macro becomes ESC [ 21 ~");
 
+    printf("[term-input] arrows and RUB OUT\n");
+    term_input_init(&in, tv);
+    check(feed_is(&in, (const uint8_t *)"\x0b", 1, "\x1b[A", 3), "^K = up");
+    check(feed_is(&in, (const uint8_t *)"\x16", 1, "\x1b[B", 3), "^V = down");
+    check(feed_is(&in, (const uint8_t *)"\x0c", 1, "\x1b[C", 3), "^L = right");
+    check(feed_is(&in, (const uint8_t *)"\x08", 1, "\x1b[D", 3), "^H = left");
+    check(feed_is(&in, (const uint8_t *)"\x7f", 1, "\x08", 1),
+          "RUB OUT becomes backspace");
+
+    term_input_init(&in, tv);
+    check(feed_is(&in, (const uint8_t *)"a\x0b", 2, "a\x1b[A", 4),
+          "text and an arrow mix");
+    check(feed_is(&in, (const uint8_t *)"\x0b\x16\x0c\x08", 4,
+                  "\x1b[A\x1b[B\x1b[C\x1b[D", 12),
+          "four arrows in one burst");
+
     term_input_init(&in, tv);
     check(feed_is(&in, (const uint8_t *)"\x01", 1, "", 0),
           "macro split: SOH held");
@@ -108,6 +124,9 @@ int term_input_test_run(void)
     term_input_init(&in, vt);
     check(feed_is(&in, (const uint8_t *)"\x01@\x0d", 3, "\x01@\x0d", 3),
           "VT100 profile never translates ^A @");
+    check(feed_is(&in, (const uint8_t *)"\x0b\x16\x0c\x08\x7f", 5,
+                  "\x0b\x16\x0c\x08\x7f", 5),
+          "VT100 profile passes arrows and DEL through");
 
     printf("[term-input] %d check(s), %d failure(s)\n", s_checks, s_failures);
     return s_failures;

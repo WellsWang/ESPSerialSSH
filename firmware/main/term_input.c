@@ -49,6 +49,12 @@ void term_input_init(term_input_t *in, const struct term_profile *profile)
     in->hold = 0;
 }
 
+/* Stream-convert one chunk of terminal input into host input. In native
+ * TeleVideo 910 mode the Freedom 100 sends its arrows as ^K/^V/^H/^L and its
+ * F-keys as ^A @..I; those are rewritten to the standard sequences a 104-key
+ * keyboard uses (arrows = ESC [ A-D, F1-F10 = ESC O P../ESC [ 15~..21~, RUB
+ * OUT = DEL becomes the backspace byte). All other bytes pass through
+ * unchanged. Writing past cap stops conversion and returns what fit. */
 size_t term_input_feed(term_input_t *in, const uint8_t *data, size_t len,
                        char *out, size_t cap)
 {
@@ -75,10 +81,40 @@ size_t term_input_feed(term_input_t *in, const uint8_t *data, size_t len,
         }
 
         if (in->state == 0) {
-            if (native && b == 0x01) {
-                in->state = 1;
-                in->hold = b;
-                continue;
+            if (native) {
+                switch (b) {
+                case 0x0B: /* ^K: up arrow */
+                    if (o + 3 <= cap) {
+                        out[o++] = 0x1B; out[o++] = '['; out[o++] = 'A';
+                    }
+                    continue;
+                case 0x16: /* ^V: down arrow */
+                    if (o + 3 <= cap) {
+                        out[o++] = 0x1B; out[o++] = '['; out[o++] = 'B';
+                    }
+                    continue;
+                case 0x0C: /* ^L: right arrow */
+                    if (o + 3 <= cap) {
+                        out[o++] = 0x1B; out[o++] = '['; out[o++] = 'C';
+                    }
+                    continue;
+                case 0x08: /* ^H: left arrow (same byte as the BS key) */
+                    if (o + 3 <= cap) {
+                        out[o++] = 0x1B; out[o++] = '['; out[o++] = 'D';
+                    }
+                    continue;
+                case 0x7F: /* RUB OUT becomes the standard backspace byte */
+                    if (o < cap) {
+                        out[o++] = 0x08;
+                    }
+                    continue;
+                case 0x01: /* possible F-key macro prefix */
+                    in->state = 1;
+                    in->hold = b;
+                    continue;
+                default:
+                    break;
+                }
             }
             if (o < cap) {
                 out[o++] = (char)b;
