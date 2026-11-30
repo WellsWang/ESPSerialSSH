@@ -67,7 +67,8 @@ term_key_t term_profile_key_special(const term_profile_t *profile, uint8_t ch)
         switch (ch) {
         case 0x0B: /* ^K */
             return TERM_KEY_UP;
-        case 0x0A: /* ^J */
+        case 0x0A: /* ^J, and ^V on this Freedom 100 */
+        case 0x16:
             return TERM_KEY_DOWN;
         case 0x0C: /* ^L */
             return TERM_KEY_RIGHT;
