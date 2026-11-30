@@ -207,17 +207,20 @@ static void handle_c0(vt100_t *vt, uint8_t byte)
             if (vt->pt_col > 0) {
                 vt->pt_col--;
             }
+            vt->pt_wrap = false;
             break;
         case 0x09: /* HT */
             vt->pt_col = (vt->pt_col / 8 + 1) * 8;
             if (vt->pt_col >= PT_COLS) {
                 vt->pt_col = PT_COLS - 1;
             }
+            vt->pt_wrap = false;
             break;
         case 0x0A: /* LF: index, keeps the column */
             if (vt->pt_row + 1 < PT_ROWS) {
                 vt->pt_row++;
             }
+            vt->pt_wrap = false;
             break;
         case 0x0B: /* VT: TVI910 cursor up */
             if (vt->pt_row > 0) {
@@ -230,11 +233,24 @@ static void handle_c0(vt100_t *vt, uint8_t byte)
             }
             break;
         case 0x0D: /* CR */
+            if (vt->pt_wrap) {
+                /* The last-column wrap is pending: this CR fires it, moving
+                 * the cursor to the first column of the next row. The LF that
+                 * usually closes the row must then be dropped, or the row
+                 * would advance twice (the top process list staggered one line
+                 * apart). The model already wrapped when the character was
+                 * placed. */
+                vt->pt_wrap = false;
+                vt->pt_drop_lf = true;
+                break;
+            }
             vt->pt_col = 0;
             break;
         case 0x1A: /* ^Z: clear screen + home */
             vt->pt_row = 0;
             vt->pt_col = 0;
+            vt->pt_wrap = false;
+            vt->pt_drop_lf = false;
             break;
         default:
             break;
@@ -743,6 +759,7 @@ static void pt_emit_cup(vt100_t *vt, int row, int col)
     pt_clamp(&row, &col);
     vt->pt_row = row;
     vt->pt_col = col;
+    vt->pt_wrap = false; /* an absolute address cancels any pending wrap */
     put(vt, 0x1B);
     put(vt, '=');
     put(vt, (char)pt_addr_byte(row, PT_ROWS - 1));
@@ -757,6 +774,7 @@ static void pt_emit_hpa(vt100_t *vt, int col)
         col = PT_COLS - 1;
     }
     vt->pt_col = col;
+    vt->pt_wrap = false;
     put(vt, 0x1B);
     put(vt, ']');
     put(vt, (char)pt_addr_byte(col, PT_COLS - 1));
@@ -890,6 +908,7 @@ static void pt_csi_byte(vt100_t *vt, uint8_t byte)
             row = PT_ROWS - 1;
         }
         vt->pt_row = row;
+        vt->pt_wrap = false;
         put(vt, 0x1B);
         put(vt, '[');
         put(vt, (char)pt_addr_byte(row, PT_ROWS - 1));
@@ -922,6 +941,18 @@ static void pt_csi_byte(vt100_t *vt, uint8_t byte)
  *   - private modes, queries, and OSC/DCS/APC/PM payloads are consumed */
 static void passthrough_byte(vt100_t *vt, uint8_t byte)
 {
+    /* One-shot newline drop after a last-column wrap CR (set in handle_c0):
+     * the wrap moved the cursor to the next row already, so the LF that closes
+     * the row must not advance it again. The marker survives chunk boundaries,
+     * since a CRLF can split across SSH reads; the immediate LF is swallowed
+     * and anything else passes through untouched. */
+    if (vt->pt_drop_lf) {
+        vt->pt_drop_lf = false;
+        if (byte == 0x0A) {
+            return;
+        }
+    }
+
     switch (vt->pt_state) {
     case TERM_PT_TEXT:
         if (byte == 0x1B) {
@@ -930,20 +961,12 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
         }
         /* Track the cursor the way the terminal will see the stream. Control
          * characters are modelled in handle_c0 (they keep their native
-         * meanings); printable cells advance the column here. */
+         * meanings); printable cells advance the column here. A character in
+         * the last column leaves a wrap pending on the 910: the next CR walks
+         * to the following row, so the CRLF handling in handle_c0 must drop
+         * the LF after it. */
         if (byte >= 0x20 && byte < 0x7F && vt->utf8_dec.len == 0) {
-            if (vt->pt_col >= PT_COLS - 1) {
-                /* The Freedom 100 wraps the line when a character lands in the
-                 * last column, so a full-width row (top pads every line to 80
-                 * columns) latches there and the following CRLF advances two
-                 * rows: the process list staggers one line apart and each
-                 * refresh pushes it further down. ncurses avoids the last
-                 * column via the xenl terminfo flag (which is why htop is
-                 * fine); clip it here as well so the plain terminfo crowd
-                 * (top, vim) get the same single-row CRLF. */
-                vt->stats.clipped_col79++;
-                return;
-            }
+            vt->pt_wrap = (vt->pt_col == PT_COLS - 1);
             pt_advance(vt);
         }
         ground_byte(vt, byte);
@@ -976,6 +999,7 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
             if (vt->pt_col > 0) {
                 vt->pt_col = ((vt->pt_col - 1) / 8) * 8;
             }
+            vt->pt_wrap = false;
             put(vt, 0x1B);
             put(vt, (char)byte);
             vt->pt_state = TERM_PT_TEXT;
@@ -1018,6 +1042,7 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
             col = PT_COLS - 1;
         }
         vt->pt_col = col;
+        vt->pt_wrap = false;
         put(vt, (char)pt_addr_byte(col, PT_COLS - 1));
         vt->pt_state = TERM_PT_TEXT;
         return;

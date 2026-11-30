@@ -68,7 +68,6 @@ typedef struct {
     uint32_t color_dropped;
     uint32_t controls_dropped;
     uint32_t alt_screen_switches;
-    uint32_t clipped_col79;
 } vt100_stats_t;
 
 #define VT100_PARAM_MAX       64
@@ -149,6 +148,15 @@ typedef struct {
     uint8_t pt_osc_len;
     int pt_row;           /* 0-based cursor row in the emulation model */
     int pt_col;           /* 0-based cursor column */
+
+    /* Last-column wrap handling. The Freedom 100 wraps when a character lands
+     * in the last column: the pending wrap fires on the next CR (moving to the
+     * next row's first column), so the LF that follows must not advance again.
+     * pt_wrap is set while a just-filled row still carries that pending wrap;
+     * pt_drop_lf is the one-shot "drop the next LF" marker, kept across chunk
+     * boundaries because a CRLF can split across SSH reads. */
+    bool pt_wrap;
+    bool pt_drop_lf;
 
     vt100_stats_t stats;
 } vt100_t;

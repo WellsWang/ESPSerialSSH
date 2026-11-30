@@ -736,15 +736,16 @@ static void test_native_controls(void)
 static void test_native_last_column(void)
 {
     int before = s_failures;
-    begin_group("P10-nat4 clip at the last column");
+    begin_group("P10-nat4 last-column wrap and CRLF");
 
     vt100_config_t cfg;
     vt100_default_config(&cfg);
     cfg.passthrough = true;
 
-    /* A character that would land in the last column (index 79) is clipped so
-     * the following CRLF stays a single row advance. top pads every row to the
-     * full 80 columns, so this is the trailing padding, not real data. */
+    /* A row that fills the last column leaves the 910's wrap pending; the CR
+     * fires it, so the LF of the closing CRLF must be dropped - otherwise the
+     * row advances twice and top's process list staggers one line apart. No
+     * character is lost on the line itself. */
     setup(&cfg);
     {
         char row[96];
@@ -753,23 +754,28 @@ static void test_native_last_column(void)
         row[80] = '\0';
         strcat(row, "\r\nB");
         run(row);
-        memset(expect, 'A', 79);
-        expect[79] = '\0';
-        strcat(expect, "\r\nB");
-        check(out_is(expect), "80-column row clipped to 79 before CRLF");
+        memset(expect, 'A', 80);
+        expect[80] = '\0';
+        strcat(expect, "\rB");
+        check(out_is(expect), "full-width row: LF after the wrap CR is dropped");
     }
 
-    /* Rows that stay inside 79 columns are never touched. */
+    /* Long lines must still wrap: once the text continues past the last
+     * column the pending wrap is consumed by the next character, so the CRLF
+     * at the true end of the line is a plain newline. Nothing is clipped. */
     setup(&cfg);
     {
-        char row[95];
-        memset(row, 'B', 79);
-        row[79] = '\0';
-        strcat(row, "\r\nC");
-        check(out_is(run(row)), "79-column row passes unchanged");
+        char word[192];
+        char expect[192];
+        memset(word, 'A', 120);
+        word[120] = '\0';
+        strcat(word, "\r\nX");
+        strcpy(expect, word);
+        check(out_is(run(word)), "overlong line passes fully and wraps");
     }
 
-    /* The exact pattern top uses - text, erase line, CR, LF. */
+    /* The exact pattern top uses - text padded to the width, erase line,
+     * CR, LF: the erase leaves the pending wrap alone, the LF is dropped. */
     setup(&cfg);
     {
         char row[96];
@@ -778,36 +784,51 @@ static void test_native_last_column(void)
         row[80] = '\0';
         strcat(row, "\x1bT\r\n");
         run(row);
-        memset(expect, 'x', 79);
-        expect[79] = '\0';
-        strcat(expect, "\x1bT\r\n");
-        check(out_is(expect), "top-style line keeps its erase and CRLF");
+        memset(expect, 'x', 80);
+        expect[80] = '\0';
+        strcat(expect, "\x1bT\r");
+        check(out_is(expect), "top-style line: ESC T then CR without the LF");
     }
 
-    /* After a clipped row + CRLF the cursor model still lands on row 1, so a
-     * following absolute address writes to the right place. */
+    /* A CRLF split across two feeds must still drop the LF. */
     setup(&cfg);
     {
         char row[96];
         memset(row, 'A', 80);
         row[80] = '\0';
-        strcat(row, "\r\n\x1b=!xQ");
-        run(row);
-        /* 79 A's, CRLF, then ESC = row 1 (! = 1+32) col 79 (clamped, 'o'). */
-        check(strstr(g_out, "\r\n\x1b=!o") != NULL,
-              "row after the clip is row 1");
+        run(row);          /* the full row */
+        run("\r");         /* CR alone in this chunk */
+        check(out_is("\r"), "wrap CR emitted");
+        run("\nB");        /* LF alone in the next chunk */
+        check(out_is("B"), "split CRLF: LF still dropped");
     }
 
-    /* The clip counter fires once per row that reaches the last column. */
+    /* Rows that stop short of the last column are untouched. */
     setup(&cfg);
     {
-        char row[96];
+        char row[95];
+        char expect[95];
+        memset(row, 'B', 79);
+        row[79] = '\0';
+        strcat(row, "\r\nC");
+        strcpy(expect, row);
+        check(out_is(run(row)), "79-column row keeps its CRLF");
+    }
+
+    /* A wrap row reopened by an absolute address: ESC = home cancels the
+     * pending wrap, so a following CRLF stays a normal newline. */
+    setup(&cfg);
+    {
+        char row[95];
+        char expect[95];
         memset(row, 'A', 80);
         row[80] = '\0';
-        strcat(row, "\r\nB");
+        strcat(row, "\x1b=  \r\nB");
         run(row);
-        check(g_vt.stats.clipped_col79 == 1,
-              "clip counter is per full-width row");
+        memset(expect, 'A', 80);
+        expect[80] = '\0';
+        strcat(expect, "\x1b=  \r\nB");
+        check(out_is(expect), "absolute address cancels the pending wrap");
     }
 
     end_group("P10-nat4", before);
