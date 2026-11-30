@@ -1016,6 +1016,60 @@ static void test_native_phantom_row(void)
     end_group("P10-nat5", before);
 }
 
+/* P10-nat6: ESC T fires the 910's pending wrap; on the bottom row that
+ * scrolls, so top's full-width last row + ESC T must not scroll. */
+static void test_native_el_wrap(void)
+{
+    int before = s_failures;
+    begin_group("P10-nat6 ESC T and the bottom-row wrap");
+
+    vt100_config_t cfg;
+    vt100_default_config(&cfg);
+    cfg.passthrough = true;
+
+    /* top's real frame tail on this server: full-width bottom row, ESC T,
+     * home. The ESC T would fire the pending wrap and scroll, so it is
+     * dropped; all 80 characters and the home survive. */
+    setup(&cfg);
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=7 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 80);
+        strcpy(feed + 84, "\x1bT\x1b=  ");
+        memcpy(expect, "\x1b=7 ", 4);
+        expect[4] = '\0';
+        memset(expect + 4, 'A', 80);
+        strcpy(expect + 84, "\x1b=  ");
+        check(out_is(run(feed)),
+              "bottom full-width row: ESC T dropped, no scroll");
+    }
+
+    /* Above the bottom row the ESC T is kept (it fires the wrap there too,
+     * which is correct: the row advances and the CRLF's LF is swallowed). */
+    setup(&cfg);
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=6 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 80);
+        strcpy(feed + 84, "\x1bT\r\nZ");
+        memcpy(expect, "\x1b=6 ", 4);
+        expect[4] = '\0';
+        memset(expect + 4, 'A', 80);
+        strcpy(expect + 84, "\x1bT\rZ");
+        check(out_is(run(feed)),
+              "non-bottom ESC T kept, wrap advances one row");
+    }
+
+    /* A short bottom row (no pending wrap) keeps its ESC T. */
+    setup(&cfg);
+    check(out_is(run("\x1b=7 hi\x1bT\r\nx")),
+          "bottom row without a wrap keeps ESC T");
+
+    end_group("P10-nat6", before);
+}
+
 int vt100_test_run(void)
 {
     s_checks = 0;
@@ -1047,6 +1101,7 @@ int vt100_test_run(void)
     test_native_controls();
     test_native_last_column();
     test_native_phantom_row();
+    test_native_el_wrap();
     test_throughput();
 
     printf("[vt100-test] %d checks, %d failure(s): %s\n", s_checks, s_failures,

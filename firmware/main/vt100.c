@@ -1096,14 +1096,34 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
             vt->pt_state = TERM_PT_TEXT;
             return;
         case 'T': /* el: erase to end of line */
-        case 'Y': /* ed: erase to end of screen */
             if (vt->pt_past_bottom) {
                 /* Erasing the phantom row would wipe the real bottom row. */
                 vt->pt_state = TERM_PT_TEXT;
                 return;
             }
+            if (vt->pt_wrap && vt->pt_row == PT_ROWS - 1) {
+                /* ESC T fires the 910's pending wrap; on the bottom row that
+                 * scrolls the physical screen. top pads its last process row
+                 * to full width and follows it with ESC T, so every redraw of
+                 * a full bottom row scrolled the display one line. The erase
+                 * only covers the trailing padding cell, so drop it and leave
+                 * the wrap pending - the frame's ESC = home clears it. Shell
+                 * typing wraps on the next character, not on ESC T, so it is
+                 * unaffected. */
+                vt->pt_state = TERM_PT_TEXT;
+                return;
+            }
             put(vt, 0x1B);
-            put(vt, (char)byte);
+            put(vt, 'T');
+            vt->pt_state = TERM_PT_TEXT;
+            return;
+        case 'Y': /* ed: erase to end of screen */
+            if (vt->pt_past_bottom) {
+                vt->pt_state = TERM_PT_TEXT;
+                return;
+            }
+            put(vt, 0x1B);
+            put(vt, 'Y');
             vt->pt_state = TERM_PT_TEXT;
             return;
         default:
