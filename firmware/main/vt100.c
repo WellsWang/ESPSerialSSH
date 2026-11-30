@@ -194,6 +194,8 @@ static void handle_codepoint(vt100_t *vt, uint32_t cp)
 #define PT_COLS 80
 #define PT_ROWS 24
 
+static void pt_fire_wrap(vt100_t *vt);
+
 static void handle_c0(vt100_t *vt, uint8_t byte)
 {
     if (vt->cfg.passthrough) {
@@ -217,8 +219,23 @@ static void handle_c0(vt100_t *vt, uint8_t byte)
             vt->pt_wrap = false;
             break;
         case 0x0A: /* LF: index, keeps the column */
+            if (vt->pt_wrap) {
+                /* A bare LF with a pending wrap fires it (rare: the pty turns
+                 * LF into CR LF, so the CR below already fired it). */
+                pt_fire_wrap(vt);
+                break;
+            }
             if (vt->pt_row + 1 < PT_ROWS) {
                 vt->pt_row++;
+            } else {
+                /* On the bottom row a plain LF scrolls the physical screen
+                 * up. Hold it: if the stream continues with an escape (a full
+                 * screen pass repositions via ESC = home) the newline is the
+                 * tail of top's redraw and must be dropped; if it continues
+                 * with real output it is ordinary scrollback and is emitted. */
+                vt->pt_state = TERM_PT_TEXT;
+                vt->pt_hold_lf = true;
+                return;
             }
             vt->pt_wrap = false;
             break;
@@ -235,12 +252,11 @@ static void handle_c0(vt100_t *vt, uint8_t byte)
         case 0x0D: /* CR */
             if (vt->pt_wrap) {
                 /* The last-column wrap is pending: this CR fires it, moving
-                 * the cursor to the first column of the next row. The LF that
+                 * the cursor to the next row's first column. The LF that
                  * usually closes the row must then be dropped, or the row
                  * would advance twice (the top process list staggered one line
-                 * apart). The model already wrapped when the character was
-                 * placed. */
-                vt->pt_wrap = false;
+                 * apart). */
+                pt_fire_wrap(vt);
                 vt->pt_drop_lf = true;
                 break;
             }
@@ -251,6 +267,7 @@ static void handle_c0(vt100_t *vt, uint8_t byte)
             vt->pt_col = 0;
             vt->pt_wrap = false;
             vt->pt_drop_lf = false;
+            vt->pt_hold_lf = false;
             break;
         default:
             break;
@@ -780,15 +797,34 @@ static void pt_emit_hpa(vt100_t *vt, int col)
     put(vt, (char)pt_addr_byte(col, PT_COLS - 1));
 }
 
-/* One text cell was written to the terminal: advance the column and wrap. */
+/* One text cell is about to be written at column pt_col. A character placed
+ * in the last column (index PT_COLS-1) leaves the 910's wrap pending: the
+ * next CR or character fires it, moving to the next row's first column. The
+ * column stays at the last cell until then, so mid-line continuation and
+ * CRLF after a full-width row both resolve to exactly the terminal's moves. */
 static void pt_advance(vt100_t *vt)
 {
-    if (++vt->pt_col >= PT_COLS) {
-        vt->pt_col = 0;
-        if (vt->pt_row + 1 < PT_ROWS) {
-            vt->pt_row++;
-        }
+    if (vt->pt_col + 1 < PT_COLS) {
+        vt->pt_col++;
+    } else {
+        vt->pt_wrap = true;
     }
+}
+
+/* Resolve a pending last-column wrap: advance one row, column 0. A whole row
+ * was written up to the last column, so the wrap is fired by the CR that
+ * closes the line (or by the next written character in the middle of a long
+ * line). The bottom row is clipped before a wrap can land, so this never
+ * scrolls. */
+static void pt_fire_wrap(vt100_t *vt)
+{
+    vt->pt_wrap = false;
+    if (vt->pt_row + 1 < PT_ROWS) {
+        vt->pt_row++;
+    } else {
+        vt->pt_row = PT_ROWS - 1;
+    }
+    vt->pt_col = 0;
 }
 
 /* Returns the number of values parsed, or -1 when the parameter string
@@ -953,6 +989,21 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
         }
     }
 
+    if (vt->pt_hold_lf) {
+        vt->pt_hold_lf = false;
+        if (byte == 0x1B) {
+            /* The held bottom-row newline was the tail of a full-screen
+             * redraw: the escape (usually ESC = home) repositions the frame,
+             * so letting it scroll would push the whole screen up a line. */
+            passthrough_byte(vt, 0x1B);
+            return;
+        }
+        /* Real output: ordinary scrollback, let the newline through. */
+        put(vt, '\n');
+        passthrough_byte(vt, byte);
+        return;
+    }
+
     switch (vt->pt_state) {
     case TERM_PT_TEXT:
         if (byte == 0x1B) {
@@ -966,7 +1017,18 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
          * to the following row, so the CRLF handling in handle_c0 must drop
          * the LF after it. */
         if (byte >= 0x20 && byte < 0x7F && vt->utf8_dec.len == 0) {
-            vt->pt_wrap = (vt->pt_col == PT_COLS - 1);
+            if (vt->pt_row == PT_ROWS - 1 && vt->pt_col == PT_COLS - 1) {
+                /* Last column on the bottom row: the wrap would have nowhere
+                 * to go and the 910 scrolls instead. Keep the line one column
+                 * short (the way ncurses' xenl handling does for htop) so a
+                 * wrap can never fire at the bottom. For top this is the
+                 * trailing padding of the last process row. */
+                vt->stats.clipped_bottom++;
+                return;
+            }
+            if (vt->pt_wrap) {
+                pt_fire_wrap(vt); /* long line continues past the wrap */
+            }
             pt_advance(vt);
         }
         ground_byte(vt, byte);

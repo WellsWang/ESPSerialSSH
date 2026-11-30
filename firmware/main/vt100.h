@@ -68,6 +68,7 @@ typedef struct {
     uint32_t color_dropped;
     uint32_t controls_dropped;
     uint32_t alt_screen_switches;
+    uint32_t clipped_bottom;
 } vt100_stats_t;
 
 #define VT100_PARAM_MAX       64
@@ -154,9 +155,19 @@ typedef struct {
      * next row's first column), so the LF that follows must not advance again.
      * pt_wrap is set while a just-filled row still carries that pending wrap;
      * pt_drop_lf is the one-shot "drop the next LF" marker, kept across chunk
-     * boundaries because a CRLF can split across SSH reads. */
+     * boundaries because a CRLF can split across SSH reads.
+     *
+     * The bottom row is special: a wrap or a newline fired there scrolls the
+     * physical screen up one line - harmless for the shell (scrollback), but
+     * full-screen tools like top redraw to the very bottom and their last
+     * row's newline scrolls the whole display. So the last column is clipped
+     * on the bottom row (so a wrap can never fire) and a plain LF on the
+     * bottom row is held until the next byte decides: an ESC (typically ESC =
+     * home that repositions the frame) drops the newline, anything else is
+     * ordinary scrolling. */
     bool pt_wrap;
     bool pt_drop_lf;
+    bool pt_hold_lf;
 
     vt100_stats_t stats;
 } vt100_t;

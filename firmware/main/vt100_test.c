@@ -831,6 +831,50 @@ static void test_native_last_column(void)
         check(out_is(expect), "absolute address cancels the pending wrap");
     }
 
+    /* ------------------------------------------------------------------ */
+    /* Bottom row (index 23): a wrap or a newline there scrolls the screen. */
+
+    /* Full-width row on the bottom: the 80th character is clipped so no wrap
+     * can fire, and the CRLF that follows is suppressed because the next byte
+     * is ESC = home (top's frame reposition) - so nothing scrolls. */
+    setup(&cfg);
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=7 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 80);
+        strcpy(feed + 84, "\r\n\x1b=  ");
+        memcpy(expect, "\x1b=7 ", 4);
+        expect[4] = '\0';
+        memset(expect + 4, 'A', 79);
+        strcpy(expect + 83, "\r\x1b=  ");
+        check(out_is(run(feed)),
+              "bottom full-width row clips col 79 and drops the LF");
+    }
+
+    /* Bottom-row newline followed by real output is ordinary scrollback and
+     * must pass through (the shell prompt after Enter at the bottom). */
+    setup(&cfg);
+    check(out_is(run("\x1b=7 hi\r\nthere")),
+          "bottom newline before text scrolls normally");
+
+    /* A full-width row above the bottom wraps exactly one row: the CR fires
+     * the wrap, the LF is dropped, and the next character lands in row 23. */
+    setup(&cfg);
+    {
+        char feed[128], expect[128];
+        memcpy(feed, "\x1b=6 ", 4);
+        feed[4] = '\0';
+        memset(feed + 4, 'A', 80);
+        strcpy(feed + 84, "\r\nZ");
+        memcpy(expect, "\x1b=6 ", 4);
+        expect[4] = '\0';
+        memset(expect + 4, 'A', 80);
+        strcpy(expect + 84, "\rZ");
+        check(out_is(run(feed)),
+              "row-22 wrap lands the next char on the bottom row");
+    }
+
     end_group("P10-nat4", before);
 }
 
