@@ -9,6 +9,8 @@
 
 > 本文对应开发计划 P1-01「按引脚表连接 UART1/按键/LED」的接线图交付物。
 > 引脚分配与 DB25 线序的基线见 `docs/requirements.md` §6.2–§6.3。
+> 全量 GPIO 分配、AMS1117/CH340/WS2812 连线与器件规格见
+> `docs/hardware-io-and-wiring.md`。
 
 ---
 

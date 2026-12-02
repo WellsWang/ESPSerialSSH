@@ -48,7 +48,7 @@ docs/hardware-io-and-wiring.md
 docs/tvi910.terminfo
 ```
 
-说明：`hardware-io-and-wiring.md` 当前是工作区中的硬件设计说明；如果发布范围包含完整硬件资料，应一并纳入版本控制和发布包。
+说明：`hardware-wiring.md` 与 `hardware-io-and-wiring.md` 已纳入版本控制，随源码发布；`PCB/` 硬件设计源文件是否发布另行决定。
 
 ### 2.3 固件目录 `firmware/`
 
