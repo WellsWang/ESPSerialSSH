@@ -1,499 +1,311 @@
 # ESPSerialSSH
 
-ESP32-S3 serial-to-SSH hardware client. A Liberty Freedom 100 (VT100-compatible)
-terminal connects over RS-232 to an ESP32-S3-DevKitC-1 N16R8, which bridges the
-session to an SSH server over Wi-Fi.
-
-## Repository layout
+ESPSerialSSH 是一个 **RS-232 串口终端到 SSH 的硬件网关**。它运行在 ESP32-S3 上，通过 Wi-Fi 连接 SSH 服务器，把一台老式串口终端（Liberty Freedom 100 / TeleVideo 910，或 VT100 兼容终端）变成可用的现代 SSH 终端。
 
 ```text
-docs/                  Requirements, development plan, test plan, guides
-firmware/              ESP-IDF application (this is the product)
-  main/                Application entry point and modules
-  partitions.csv       Flash partition table (16 MB)
-  sdkconfig.defaults   Board and project defaults
-VT100SSH/              ESP-IDF blink example used to verify the toolchain
+Liberty Freedom 100 ──RS-232── MAX3232 ──UART1── ESP32-S3 ──Wi-Fi── SSH server
 ```
 
-## Toolchain
+设备上电后自动连接 Wi-Fi 和 SSH，在终端上打开交互式 shell；短按配置键可随时挂起 shell、打开本地配置菜单，完成 Wi-Fi、SSH、串口和系统设置。
 
-- ESP-IDF v5.5.6
-- EIM installation: `D:\Tools\Elec\esp\v5.5.6\esp-idf`
-- Tools: `C:\Espressif\tools`
+## 主要功能
 
-Open a PowerShell session and activate the environment:
+- **SSH 客户端**：基于 libssh2，支持密码认证、keyboard-interactive 回退、PTY、keepalive、命令执行。
+- **主机密钥保护**：SHA256 指纹 + TOFU（首次信任），主机密钥变化时阻止连接；可在菜单中查看/忘记。
+- **交互式 shell**：UART1 ↔ SSH 通道双向桥接，支持 Ctrl+C 等控制字符，断线自动重连。
+- **本地配置菜单**：80×24/132×24 ASCII 菜单，五个配置页 + 日志/诊断/保存/丢弃，密码遮罩，空闲超时。
+- **终端适配**：VT100 过滤模式和 TeleVideo 910 原生透传模式；UTF-8 降级、DEC 图形、颜色/OSC/DCS 过滤。
+- **Freedom 100 真机适配**：方向键、RUB OUT、F1–F10、换行/滚屏、底行右单元格、`ESC G`、DECSC/DECRC 等专有行为。
+- **诊断与恢复**：32 行日志环、诊断页、复位原因、10 秒任务看门狗、上电按住时的 9600–115200 救援扫描。
+- **状态灯与按键**：WS2812 指示连接/会话/菜单/错误；短按开菜单，长按 10 秒出厂复位。
+
+## 硬件
+
+| 项目 | 规格 |
+|---|---|
+| 主控 | ESP32-S3-DevKitC-1 N16R8（16 MB Flash，8 MB 八线 PSRAM） |
+| 终端 | Liberty Freedom 100（TeleVideo 910 兼容）或 VT100 兼容终端 |
+| 电平转换 | MAX3232（TTL ↔ RS-232） |
+| 终端串口 | UART1，默认 9600 8N1，TX=GPIO17，RX=GPIO18 |
+| 配置按键 | GPIO4，低有效，内部上拉 |
+| 状态灯 | 板载 WS2812，GPIO48（可用 `-1` 禁用） |
+| 终端型号选择 | GPIO5：低/悬空 = VT100，接 3V3 = TeleVideo 910 |
+| 调试控制台 | UART0，GPIO43/44，经板载 CH343 的 USB 串口 |
+
+详细接线、MAX3232/DB25 引脚和电源设计见：
+
+- `docs/hardware-wiring.md`
+- `docs/hardware-io-and-wiring.md`
+
+## 软件架构
+
+```text
+app_main
+ ├─ config / config_store       配置模型 + NVS 双槽持久化
+ ├─ menu / menu_port            ASCII 菜单，按钮打开，挂起 shell
+ ├─ ssh_client / ssh_session    libssh2 连接、PTY、双向桥接、重连
+ ├─ vt100 / term_profile        终端适配、TVI910 原生透传、光标模型
+ ├─ term_input                  Freedom 100 键盘 → 标准序列
+ ├─ terminal_uart                UART1 驱动、4 KB RX/TX 环、统计
+ ├─ wifi_manager                Wi-Fi STA、扫描、退避重连
+ └─ board_button / board_led    按键、WS2812 状态灯
+```
+
+更详细的模块职责、接口和数据流见 `docs/source-modules.md`。
+
+## 仓库结构
+
+```text
+README.md                 项目说明、构建、烧录、许可证
+LICENSE                   GNU GPLv3 全文
+docs/                     需求、计划、测试、开发记录、模块/目录/发布文档
+firmware/                 产品固件（ESP-IDF 工程）
+  main/                   应用源码
+  partitions.csv          16 MB 分区表
+  sdkconfig.defaults      板级/项目默认配置
+  sdkconfig.app           产品模式配置片段
+binary/                   预编译固件（bootloader/分区表/应用/整片镜像）
+tools/                    串口抓流、菜单、回环和会话测试脚本
+VT100SSH/                 ESP-IDF 点灯示例（仅验证工具链，不属于产品）
+```
+
+产品源码和构建文件的完整说明见 `docs/source-tree.md`；发布清单见 `docs/release-manifest.md`。
+
+## 构建
+
+### 1. 环境要求
+
+- ESP-IDF **v5.5.6**
+- Python 3（ESP-IDF 自带虚拟环境）
+- Windows PowerShell（或等效 shell）
+- 首次构建需要联网下载 `skuodi/libssh2_esp` 和 `espressif/led_strip`
+
+本机 EIM 安装示例：
 
 ```powershell
 & "C:\Espressif\tools\Microsoft.v5.5.6.PowerShell_profile.ps1"
 ```
 
-Do not use `export.ps1` from this installation: it looks for the Python
-environment under `%USERPROFILE%\.espressif`, while EIM keeps it in
-`C:\Espressif\tools\python\v5.5.6\venv`.
+> 不要使用该安装目录下的 `export.ps1`：它按 `%USERPROFILE%\.espressif` 查找 Python 环境，而 EIM 把环境放在 `C:\Espressif\tools\python\v5.5.6\venv`。
 
-## Build
+### 2. 构建产品固件（推荐）
+
+产品模式必须同时使用 `sdkconfig.defaults` 和 `sdkconfig.app`；只用默认配置会得到回环自检/回显固件，而不是 SSH 网关。
 
 ```powershell
 cd firmware
-idf.py set-target esp32s3
-idf.py build
+
+# 首次构建/切换目标时执行一次
+idf.py -B build-app -DSDKCONFIG=build-app/sdkconfig `
+        -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.app" `
+        set-target esp32s3
+
+# 编译
+idf.py -B build-app -DSDKCONFIG=build-app/sdkconfig `
+        -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.app" `
+        build
 ```
 
-`idf.py set-target` only needs to run once (or after a clean checkout).
-`CONFIG_IDF_TARGET` is also set in `sdkconfig.defaults`.
+构建产物：
 
-## Flash and monitor
-
-Connect the board with a USB data cable, then:
-
-```powershell
-idf.py -p COMx flash monitor
+```text
+firmware/build-app/espserialssh.bin          应用固件
+firmware/build-app/bootloader/bootloader.bin 引导程序
+firmware/build-app/partition_table/partition-table.bin
+firmware/build-app/espserialssh.elf          带符号 ELF（调试用）
 ```
 
-Exit the monitor with `Ctrl+]`. On the ESP32-S3-DevKitC-1 the native USB
-Serial/JTAG port is used for the console; the terminal UART is a separate port.
+### 3. 其他构建配置（测试/台架）
 
-## P0 acceptance
+这些配置不是产品固件，仅用于测试：
 
-- [x] `idf.py build` succeeds with ESP-IDF v5.5.6
-- [x] `skuodi/libssh2_esp` 1.1.0 is downloaded and compiled
-- [x] Board boots and logs flash size 16 MB
-- [x] Board logs 8 MB octal PSRAM
-- [x] Heartbeat messages appear every 5 seconds
-- [x] `storage` partition is present in the partition table
-
-Verified on 2026-11-04 with:
-
-| Item | Observed value |
+| 配置片段 | 用途 |
 |---|---|
-| Serial port | CH343 USB-UART, `COM6` |
-| Console | UART0 on GPIO43/44 (secondary: USB Serial/JTAG) |
-| Chip | ESP32-S3, 2 cores, rev v0.2 |
-| Flash | 16 MB (detected chip: boya) |
-| PSRAM | 8 MB octal, 80 MHz, 8189 KB free after boot |
-| App size | 0x31670 bytes, 95% of the 4 MB app partition free |
-
-> The on-board USB-UART bridge is a CH343, not the CP210x used on some
-> DevKitC-1 revisions. Both work the same way; use the port that appears as
-> `USB-Enhanced-SERIAL CH343` in Device Manager.
-
-## P1 software status
-
-UART1 (GPIO17 TX / GPIO18 RX) is implemented with 4 KB RX and TX ring buffers,
-error counters and an optional loopback self-test.
-
-At boot the firmware tries an external loopback first. If no data comes back it
-automatically switches to the ESP32-S3 internal loopback so the driver can still
-be validated without a jumper wire.
-
-External loopback (GPIO17↔GPIO18 jumper), verified 2026-11-26:
-
-```text
-9600  8N1: PASS  950 B/s
-19200 8N1: PASS 1898 B/s
-38400 8N1: PASS 3772 B/s
-57600 8N1: PASS 5642 B/s
-115200 8N1: PASS 11192 B/s
-9600  7E1: PASS  948 B/s
-self-test PASSED (external loopback)
-rx=6144 tx=6144 rx_ovf=0 tx_drop=0 frame=0 parity=0 break=0 fifo=0
-```
-
-Internal loopback (no jumper), verified 2026-11-04:
-
-```text
-9600  8N1: PASS  948 B/s
-19200 8N1: PASS 1891 B/s
-38400 8N1: PASS 3772 B/s
-57600 8N1: PASS 5642 B/s
-115200 8N1: PASS 11195 B/s
-9600  7E1: PASS  950 B/s
-```
-
-Sustained soak (600 s per baud rate, `sdkconfig.soak`), verified 2026-11-26:
-
-```text
-9600  8N1: PASS 570,368 B in 600.5 s (950 B/s)     mismatch=0
-115200 8N1: PASS 6,678,528 B in 600.0 s (11130 B/s) mismatch=0
-soak PASSED
-```
-
-Build and run the soak profile:
-
-```powershell
-idf.py -B build-soak -DSDKCONFIG=build-soak/sdkconfig `
-        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.soak' build
-idf.py -B build-soak -p COM6 flash
-python ..\tools\serial_capture.py --port COM6 --seconds 1230 --output soak-full.log
-```
-
-Button and status LED (2026-11-27):
-
-- Button on GPIO4 (active low): short press, 10 s long press and hold-at-boot
-  are all recognised; each one logs an event.
-- The on-board WS2812 is on **GPIO48** on this board (GPIO38 stays dark).
-  A red/green/blue sweep runs at boot, then the idle pattern is a blue slow
-  blink; short press flashes green, long press flashes red, hold-at-boot shows
-  solid yellow.
-
-RS-232 through the MAX3232, verified 2026-11-27 with an FTDI FT232 USB-RS232
-adapter on the PC side (COM3) and the firmware in echo mode
-(`sdkconfig.echo`, `CONFIG_ESPSERIALSSH_UART_SELFTEST=n`):
-
-```powershell
-idf.py -B build-echo -DSDKCONFIG=build-echo/sdkconfig `
-        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.echo' build
-idf.py -B build-echo -p COM6 flash
-python tools\rs232_echo_test.py --port COM3 --baud 9600
-python tools\rs232_echo_test.py --port COM3 --baud 9600 --duration 30
-```
-
-```text
-9600 8N1 echo: 2048 B sent, 2048 B received, mismatches 0
-9600 8N1 30 s: 29440 B sent (965 B/s), 28733 B received (942 B/s), mismatches 0
-device stats:  rx=23520 tx=23520 rx_ovf=0 tx_drop=0 frame=0 parity=0 break=0 fifo=0
-```
-
-Hot-plug test (P1-T15), verified 2026-11-27 while streaming at 9600:
-
-```powershell
-python tools\rs232_echo_test.py --port COM3 --baud 9600 --hotplug --report p1-t15-report.log
-```
-
-```text
-baseline (connected): 914 B/s, wrong bytes 0
-unplugged:              0 B/s, wrong bytes 0
-reconnected:          968 B/s, wrong bytes 0
-device uptime continuous (31 s -> 61 s), no reset, rx_ovf=0
-```
-
-Still pending hardware: a 15 m RS-232 cable (P1-T14) and whether the Liberty
-Freedom 100 needs DSR/DCD (P1-T13).
-
-Configuration options are available in `idf.py menuconfig` under `ESPSerialSSH`:
-
-| Option | Default | Meaning |
-|---|---|---|
-| `ESPSERIALSSH_UART_TX_GPIO` | 17 | UART1 TX |
-| `ESPSERIALSSH_UART_RX_GPIO` | 18 | UART1 RX |
-| `ESPSERIALSSH_UART_BAUD` | 9600 | Default baud rate |
-| `ESPSERIALSSH_BUTTON_GPIO` | 4 | Configuration button |
-| `ESPSERIALSSH_LED_GPIO` | 48 | WS2812 status LED (-1 disables) |
-| `ESPSERIALSSH_UART_SELFTEST` | y | Run loopback self-test at boot |
-| `ESPSERIALSSH_UART_SOAK` | n | Run the sustained soak test at boot |
-| `ESPSERIALSSH_CONFIG_SELFTEST` | n | Run the P2 config tests at boot (destructive) |
-| `ESPSERIALSSH_UART_MENU` | n | Drive the text menu on UART1 |
-| `ESPSERIALSSH_MENU_SELFTEST` | n | Run the P3 menu tests at boot |
-| `ESPSERIALSSH_WIFI` | y | Enable the Wi-Fi station |
-| `ESPSERIALSSH_WIFI_SOAK` | n | Drop and recover the link at boot |
-| `ESPSERIALSSH_SESSION` | n | Bridge UART1 to an SSH shell |
-| `ESPSERIALSSH_APP` | n | Full app: shell + button menu (P8) |
-
-Disable `UART_SELFTEST` to get echo mode, which echoes every byte received on
-UART1 back to the sender.
-
-## Configuration storage (P2)
-
-`main/config.c` defines the complete configuration model: Wi-Fi, SSH, serial
-and system sections, with defaults, range checks, a portable little-endian
-serialisation format, CRC32, schema migration and secret masking. It has no
-ESP-IDF dependency, so it can be unit-tested on a PC with any C99 compiler:
-
-```powershell
-cc -o test_config main/config.c main/config_test.c -I main
-```
-
-`main/config_store.c` persists it in NVS with two slots written alternately.
-Each slot carries a 16-byte header (magic, schema, sequence, payload length,
-payload CRC32), so the newest valid slot wins. A power loss during a write, a
-corrupted payload or a bad CRC falls back to the previous slot; a save with no
-valid slot writes a fresh one.
-
-At boot the firmware loads the configuration, applies `serial.*` to UART1 and
-uses `system.led_enabled` to gate the status LED. Everything else is consumed by
-later phases. The summary line never contains passwords:
-
-```text
-config: name=ESPSerialSSH wifi=(unset) dhcp=1 ip=dhcp ssh=(unset)@(unset):22 auto=1 keep=30s serial=9600 8N1 80x24 led=1
-config: slot=- configured=0 schema=1
-```
-
-Run the P2 test suite (115 assertions, destructive: erases the configuration):
-
-```powershell
-idf.py -B build-cfg -DSDKCONFIG=build-cfg/sdkconfig `
-        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.cfgtest' build
-idf.py -B build-cfg -p COM6 flash
-```
-
-```text
-[config-test] 115 checks, 0 failure(s): ALL PASS
-```
-
-## Text menu (P3)
-
-`main/menu.c` is a dependency-free ASCII menu: it renders into a 24-row
-character grid and is driven by decoded keys, so the unit tests inspect the grid
-instead of scraping ANSI output. `main/menu_port.c` connects it to UART1, the
-configuration store and the button.
-
-Pages: Network, SSH, Serial/Terminal, System, Diagnostics, plus Save/Discard.
-Digits jump to an item, Enter edits or opens, Up/Down move, Left/Right change a
-value, Esc goes back. Passwords are masked while typing and on screen. A failed
-validation keeps the editor open and shows the exact reason. The idle timeout
-(default 600 s) discards unsaved changes and closes the menu.
-
-The screen is rendered into a character grid in RAM and only the rows that
-changed are transmitted, so a selection move costs about 80 bytes instead of the
-1,694 bytes of a full repaint (81 ms instead of 1.8 s at 9600 baud). Ctrl+L
-forces a full repaint after line noise.
-
-Build and flash the menu profile:
-
-```powershell
-idf.py -B build-menu -DSDKCONFIG=build-menu/sdkconfig `
-        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.menu' build
-idf.py -B build-menu -p COM6 flash
-```
-
-The menu appears on the terminal port (UART1 -> MAX3232 -> USB-RS232 or the real
-VT100). A short press on the button reopens it; it also opens automatically when
-the configuration is incomplete.
-
-Render the pages without a terminal using the probe (minimal VT100 scraper that
-prints what the screen contains):
-
-```powershell
-python tools\menu_probe.py --port COM3 --tour
-python tools\menu_probe.py --port COM3 --save-name VT100-GW
-```
-
-```text
-| ESPSerialSSH | Main menu
-|-------------------------------------------------------------------------------
-|   1) Network             :
-|   2) SSH                 :
-...
-|  10) Power save          : Off
-```
-
-Menu unit tests (101 assertions, no NVS access):
-
-```powershell
-idf.py -B build-menutest -DSDKCONFIG=build-menutest/sdkconfig `
-        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.menutest' build
-```
-
-```text
-[menu-test] 101 checks, 0 failure(s): ALL PASS
-```
-
-## Wi-Fi (P4)
-
-`main/wifi_manager.c` is a station manager: scan, connect (WPA2/WPA3, open
-networks), DHCP or static address, hostname, reconnect with 5/10/30/60 s
-backoff, status query and power-save control. Authentication failures stop the
-retry loop instead of hammering the access point. `main/wifi_util.c` holds the
-testable helpers (backoff schedule, reason text, auth names, RSSI bars, scan
-sorting).
-
-At boot the saved SSID is used automatically. The menu adds
-`Network -> 11) Scan networks`: results are sorted by signal, Enter copies the
-SSID into the draft, R rescans. Diagnostics shows state, IP, RSSI and reconnect
-count.
-
-```text
-|   6) Wi-Fi               : connected
-|   7) Wi-Fi IP            : 192.168.1.117
-|   8) Wi-Fi RSSI          : -73 dBm [##..]
-|   9) Wi-Fi reconnects    : 1
-```
-
-```text
-I (3176) wifi:connected with WellsWifi, channel 6, rssi: -72
-I (4284) wifi: connected to WellsWifi, ip 192.168.1.117 gw 192.168.1.2 dns 192.168.1.2 rssi -71
-I (13162) wifi: scan done: 16 network(s), strongest -53 dBm
-```
-
-Automated recovery test (drops the link on purpose, optional wrong-password
-check):
-
-```powershell
-idf.py -B build-wifisoak -DSDKCONFIG=build-wifisoak/sdkconfig `
-        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.wifisoak' build
-idf.py -B build-wifisoak -p COM6 flash
-```
-
-```text
-W (4777) wifi: retrying in 5 s (attempt 1)
-I (11055) wifi: connected ...                         <- 6.5 s later
-W (17606) wifi: retrying in 5 s (attempt 1)
-W (23637) wifi: retrying in 10 s (attempt 2)          <- second backoff step
-I (36039) wifi: connected ...                         <- 18.5 s later
-wifi soak PASSED (3 cycle(s), 0 failure(s))
-bad-password test: state failed, error "wrong password or handshake timeout" -> PASS
-```
-
-## VT100 adapter (P5)
-
-`main/vt100.c` turns arbitrary SSH output into a safe 7-bit stream for the
-Freedom 100: supported SGR attributes (bold/underline/blink/reverse) pass
-through, colours and unknown sequences are consumed, OSC/DCS/APC/PM payloads
-never reach the terminal, 8-bit C1 is translated, UTF-8 is degraded to ASCII
-with accent stripping, and box drawing becomes DEC Special Graphics. Everything
-is streaming with a fixed-size state, no screen buffer.
-
-`main/vt100_charset.c` holds the strict UTF-8 decoder (overlong, surrogate and
-truncated sequences rejected), the Latin-1 accent table and the U+2500 mapping.
-
-```c
-vt100_config_t cfg;
-vt100_default_config(&cfg);
-vt100_t vt;
-vt100_init(&vt, &cfg, uart_write, NULL);   /* uart_write is your sink */
-vt100_feed(&vt, ssh_bytes, len);
-```
-
-Behaviour highlights:
-
-| Input | Output |
-|---|---|
-| `ESC[1;4;31m` | `ESC[1;4m` (colour dropped) |
-| `ESC]0;title BEL` | nothing |
-| `ESC[?1049h` | `ESC[2J ESC[H` (configurable) |
-| `é` / `Ü` / `ß` | `e` / `U` / `ss` |
-| `─` (U+2500) | `ESC(0 q ESC(B` |
-| CJK / emoji | `?` (or dropped) |
-
-Tests (80 assertions, including a 190 kB fuzz run and an 8 MiB throughput run):
-
-```text
-[vt100-test] processed 7.9 MiB in 6.668 s (1.18 MiB/s)
-[vt100-test] 80 checks, 0 failure(s): ALL PASS
-```
-
-## SSH client (P6)
-
-`main/ssh_client.c` wraps libssh2: DNS + non-blocking TCP connect with a
-timeout, handshake, SHA256 host-key verification with TOFU storage in NVS
-(`hostkeys` namespace), password authentication with a keyboard-interactive
-fallback, command execution (stdout+stderr, exit code), keepalive configuration
-and error mapping. `main/ssh_util.c` holds the testable pieces (base64,
-fingerprint format, TOFU decision, error text).
-
-Menu: `2) SSH -> 9) Test connection` opens a session, runs `uptime` and shows
-the result in the status line.
-
-Verified against `wells@192.168.1.41` (Ubuntu Server, OpenSSH):
-
-```text
-ssh: handshake ok: kex=ecdh-sha2-nistp256 crypt=chacha20-poly1305@openssh.com mac=hmac-sha2-256 hostkey=ecdsa-sha2-nistp256
-ssh: host key matches the stored fingerprint
-ssh: password authentication succeeded
-ssh: session ready in 843 ms
-ssh: uptime exit=0:  23:14:34 up 146 days,  6:14,  2 users,  load average: 0.00, 0.00, 0.00
-```
-
-Failure paths behave the same way: wrong password stops immediately, an unknown
-host fails DNS resolution, an unreachable address times out after the configured
-15 s, and a changed host key blocks the connection while showing both
-fingerprints.
-
-Automated integration test (50 connect/disconnect cycles included):
-
-```powershell
-idf.py -B build-sshtest -DSDKCONFIG=build-sshtest/sdkconfig `
-        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.sshtest' build
-idf.py -B build-sshtest -p COM6 flash
-```
-
-```text
-ssh_test: ssh self-test PASSED (0 failure(s))
-ssh_test: 50 connect cycles: 0 failure(s), heap 205 -> 198 KB (delta 6376)
-```
-
-## Interactive shell (P7)
-
-`main/ssh_session.c` opens a `vt100` PTY of the configured size (80x24 by
-default), requests a shell and bridges the terminal UART to it. Server output
-goes through the P5 adapter; terminal input is forwarded unchanged, so Ctrl+C
-and other control characters work. A 1 KB send buffer absorbs typing bursts, and
-the loop polls every 10 ms.
-
-```text
-session: Wi-Fi ready (ip 192.168.1.117), opening the shell
-ssh: session ready in 831 ms
-session: shell open: TERM=vt100 80x24
-session: session ended (-4) after 30 s
-session: session closed: 8720 byte(s) from SSH, 266 to SSH
-session: shell open: TERM=vt100 80x24     <- reconnect
-```
-
-Session build and drive script:
+| `sdkconfig.session` | 仅 SSH shell，无菜单 |
+| `sdkconfig.menu` | 仅菜单 |
+| `sdkconfig.echo` | UART1 回显 |
+| `sdkconfig.soak` | UART 持续回环浸泡 |
+| `sdkconfig.cfgtest` | 配置/NVS 测试（破坏性） |
+| `sdkconfig.menutest` | 菜单/Wi-Fi/VT100/SSH/终端宿主测试 |
+| `sdkconfig.sshtest` | SSH 集成测试 |
+| `sdkconfig.wifisoak` | Wi-Fi 断线恢复测试 |
+| `sdkconfig.probe` | 终端校准探针 |
+| `sdkconfig.wdttest` | 看门狗自测 |
+
+示例：
 
 ```powershell
 idf.py -B build-session -DSDKCONFIG=build-session/sdkconfig `
-        -DSDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconfig.session' build
-idf.py -B build-session -p COM6 flash
-python tools\session_probe.py --port COM3 --baud 9600 --throughput 20000
+        -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.session" build
 ```
 
-```text
-[session] TERM is vt100: PASS
-[session] pty size 24x80: PASS
-[session] Ctrl-C interrupts: PASS
-[session] throughput: 20023 B in 20.9 s (956 B/s)
-[session] RESULT: PASS (0 failure(s))
+## 烧录
+
+### 从源码烧录
+
+连接开发板的 USB 数据线，确认设备管理器中的串口（例如 `COM6`，CH343），然后：
+
+```powershell
+cd firmware
+idf.py -B build-app -p COM6 flash
 ```
 
-## Application mode (P8)
+查看启动日志：
 
-`sdkconfig.app` builds the full device: Wi-Fi -> SSH -> shell on the terminal,
-with the menu on the button.
+```powershell
+idf.py -B build-app -p COM6 monitor
+```
 
-| Action | Behaviour |
+退出 monitor：`Ctrl+]`。
+
+### 烧录预编译固件
+
+`binary/` 目录包含当前版本的 bootloader、分区表、应用固件和整片镜像。单独烧录：
+
+```powershell
+python -m esptool --chip esp32s3 -p COM6 -b 460800 write_flash `
+  --flash_mode dio --flash_freq 80m --flash_size 16MB `
+  0x0 binary/bootloader.bin `
+  0x8000 binary/partition-table.bin `
+  0x20000 binary/espserialssh.bin
+```
+
+或整片烧录：
+
+```powershell
+python -m esptool --chip esp32s3 -p COM6 -b 460800 write_flash `
+  --flash_mode dio --flash_freq 80m --flash_size 16MB `
+  0x0 binary/espserialssh-full.bin
+```
+
+文件说明和校验和见 `binary/README.md`。
+
+## 首次配置
+
+1. **确认终端型号跳线**：GPIO5 低/悬空选 VT100，接 3V3 选 TeleVideo 910。Freedom 100 使用 TeleVideo 910。
+2. **设置终端串口**：默认 9600 8N1，无流控，80×24。
+3. **上电**：未配置时菜单会自动打开；已配置时直接连接 Wi-Fi 和 SSH。
+4. **Network 页**：填写 SSID、密码；DHCP 默认开启，也可设置静态 IP/掩码/网关/DNS/主机名。
+5. **SSH 页**：填写主机、端口（默认 22）、用户名、密码；主机密钥策略默认 TOFU；可先用 `Test connection` 验证。
+6. **Serial / Terminal 页**：确认波特率、数据位、校验、停止位、列数、换行/退格/UTF-8 策略。
+7. **System 页**：设备名、菜单超时、日志级别、状态 LED。
+8. **Save & exit**：保存到 NVS，应用 Wi-Fi 设置并在需要时重新连接 SSH。
+
+菜单操作：
+
+- 数字键跳转到对应条目；`Enter` 编辑/进入。
+- 上/下移动，左/右修改枚举或数值，`Esc` 返回。
+- `Ctrl+L`（VT100）或 `Ctrl+R`（TVI910）强制整屏重绘。
+- 密码输入和显示均为遮罩；校验失败时编辑框保持打开并显示原因。
+- 空闲超时（默认 600 秒）会丢弃未保存修改并关闭菜单。
+
+## 日常使用
+
+| 操作 | 行为 |
 |---|---|
-| Boot | wait for Wi-Fi, connect, open the vt100 shell, LED blue blink -> green |
-| Short press | suspend the shell (SSH stays up, channel backpressure applies), open the menu, LED yellow |
-| Leave the menu | resume the shell, inject a newline so the prompt returns, LED green |
-| Long press (10 s) | open the factory-reset confirmation directly |
-| Hold at boot | open the menu instead of connecting |
-| Auth failure / key mismatch | stop retrying, wait for the settings to change |
+| 上电 | Wi-Fi → SSH → shell；LED 蓝色慢闪 → 绿色常亮 |
+| 短按配置键 | 挂起 shell，打开菜单，LED 黄色；退出后恢复 shell |
+| 长按 10 秒 | 打开出厂复位确认 |
+| 上电时按住 | 依次以 9600/19200/38400/57600/115200 打印救援横幅，然后打开菜单 |
+| SSH 断开 | 自动按 5/10/30/60 秒退避重连；认证/主机密钥错误时停止重试 |
+| 菜单中保存 Wi-Fi | 立即重新应用 Wi-Fi；SSH 设置变化后会话任务重新连接 |
 
-While suspended the firmware stops reading the SSH channel, so the server's
-window applies backpressure: nothing is lost and no local buffer is needed.
+状态灯：
+
+| 颜色/效果 | 含义 |
+|---|---|
+| 蓝色慢闪 | 启动、Wi-Fi/SSH 连接中 |
+| 蓝色常亮 | 网络就绪，等待 shell |
+| 绿色常亮 | shell 运行中 |
+| 黄色常亮 | 菜单打开 |
+| 红色慢闪 | 连接/认证失败 |
+| 绿色快闪 900 ms | 按键反馈 |
+
+SSH 主机密钥：
+
+- 首次连接（TOFU）：保存服务器指纹到 NVS。
+- 后续连接：指纹不一致时阻止连接并显示双方指纹。
+- 菜单 `SSH -> Forget host key` 可清除；出厂复位也会清除。
+- 严格策略下，未保存过指纹的主机将被拒绝。
+
+## 诊断
+
+- 菜单 `Diagnostics`：固件版本、uptime、空闲/最小堆、PSRAM、Wi-Fi 状态/IP/RSSI/重连次数、SSH 会话与字节数、UART1 错误、VT100 过滤计数、配置槽、终端型号。
+- 菜单 `Logs`：最近 32 行日志，上/下滚动，`C` 清空。
+- 启动日志包含复位原因（power-on、task watchdog、panic 等）。
+- 任务看门狗 10 秒，挂死任务会 panic 并重启。
+- 终端波特率未知时，上电按住按键进入救援扫描。
+
+常见问题：
+
+| 现象 | 检查 |
+|---|---|
+| 终端无显示 | 波特率是否为 9600 8N1；GPIO5 是否正确；MAX3232 供电和 DB25 接线 |
+| 菜单方向键无效 | 终端型号是否选对；Freedom 100 方向键是 `^K/^V/^H/^L` |
+| SSH 一直失败 | 菜单 `Test connection` 查看错误；确认主机/端口/用户名/密码 |
+| 提示主机密钥不匹配 | 服务器重装或换机后指纹变化；确认后 `Forget host key` 再连 |
+| Wi-Fi 连不上 | 检查 SSID/密码/信号；认证失败会停止重试，修改后保存 |
+| 输出花屏/滚屏 | 确认使用 TeleVideo 910 配置；检查终端固件版本和 `docs/tvi910.terminfo` |
+| 上电一直进菜单 | 配置未完成或按键被按住；检查按键和保存状态 |
+
+## 安全说明
+
+- 当前版本**未启用 Flash/NVS 加密**。能物理接触设备的人可以读取保存的 Wi-Fi 和 SSH 密码。请把设备放在可信位置，或后续版本启用 NVS 加密。
+- 仅支持密码认证，尚不支持 SSH 私钥认证。
+- 设备同一时间只维护一个 SSH 会话。
+- 配置密码不会出现在日志和诊断摘要中；菜单输入和显示均使用遮罩。
+- 发布源码或日志前，确认其中不包含真实 Wi-Fi/SSH 密码、主机密钥或个人信息。
+
+## 文档
+
+- `docs/requirements.md` — 需求基线
+- `docs/development-plan.md` — 分阶段开发计划
+- `docs/test-plan.md` — 测试计划和验收映射
+- `docs/development-record.md` — P0–P12 开发记录、缺陷根因和验证结果
+- `docs/source-modules.md` — 每个模块的代码说明
+- `docs/source-tree.md` — 产品固件源码目录和文件说明
+- `docs/release-manifest.md` — 源码/二进制发布清单
+- `docs/hardware-wiring.md` — MAX3232 ↔ ESP32-S3 ↔ DB25 接线
+- `docs/hardware-io-and-wiring.md` — GPIO 分配、模块选型和电源设计
+- `docs/esp-idf-getting-started.md` — ESP-IDF 安装与入门
+- `docs/tvi910.terminfo` — Freedom 100/TeleVideo 910 的 terminfo
+
+## 许可证
+
+本项目采用 **GNU General Public License v3.0 only**（SPDX：`GPL-3.0-only`）。
 
 ```text
-button: short press
-menu_port: menu opened (factory_reset=0, session=ready)
-menu_port: menu closed (configured=1)      <- no session ended: link kept
-board_button: long press detected
-menu_port: menu opened (factory_reset=1, session=ready)
+Copyright (C) 2026 ESPSerialSSH contributors
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, version 3 of the License.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
 ```
 
-## Diagnostics and recovery (P9)
+完整许可证文本见根目录 `LICENSE`。分发修改后的固件或二进制时，必须同时提供对应的完整源码（GPLv3 第 3 条/第 6 条要求）。
 
-- Main menu `6) Logs`: the last 32 log lines kept in RAM (`main/logbuf.c`,
-  hooked into `esp_log_set_vprintf`). Up/Down scrolls, `C` clears.
-- Diagnostics page: firmware, uptime, heap, PSRAM, Wi-Fi state/IP/RSSI/
-  reconnects, SSH session + rx/tx, UART1 errors (overflow/frame/parity), VT100
-  filter counters (UTF-8 replacements, dropped sequences), config slot.
-- SSH page shows the stored host-key fingerprint and can forget it.
-- Boot logs the reset reason (`power-on`, `task watchdog`, `panic`, ...).
-- Task watchdog: 10 s, panics and reboots on a hung task.
-- Rescue sweep: holding the button at boot prints a banner at 9600, 19200,
-  38400, 57600 and 115200, each naming the configured rate, then opens the menu.
+### 第三方组件
 
-`system.log_level` (error/warn/info/debug) is applied at boot and after saving.
+| 组件 | 版本 | 许可证 |
+|---|---|---|
+| ESP-IDF | v5.5.6 | Apache-2.0（含部分 BSD/MIT 组件） |
+| `skuodi/libssh2_esp` | 1.1.0 | BSD-3-Clause |
+| `espressif/led_strip` | 3.1.1 | Apache-2.0 |
 
-No flash/NVS encryption is enabled in this release: anyone with physical access
-to the board can read the stored Wi-Fi and SSH passwords from NVS. Treat the
-device as a trusted-location appliance.
+第三方组件的版权和许可证声明应随源码/二进制一起保留。详见 `docs/release-manifest.md`。
 
-## Documents
+## 版本状态
 
-- `docs/requirements.md` - requirements baseline
-- `docs/development-plan.md` - phased development plan
-- `docs/test-plan.md` - test cases and acceptance mapping
-- `docs/hardware-wiring.md` - MAX3232 ↔ ESP32-S3 ↔ DB25 wiring guide
-- `docs/esp-idf-getting-started.md` - ESP-IDF onboarding
+- 当前基线：P12，提交 `7721fe3`
+- 目标硬件：ESP32-S3-DevKitC-1 N16R8
+- 终端：Liberty Freedom 100 / TeleVideo 910，VT100 兼容终端
+- 开发框架：ESP-IDF v5.5.6
+- 验证：宿主 513 项断言、设备端配置/UART/Wi-Fi/SSH 测试、Freedom 100 真机 shell/menu/apt 回归均通过
