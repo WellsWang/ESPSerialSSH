@@ -1018,6 +1018,9 @@ static void pt_csi_byte(vt100_t *vt, uint8_t byte)
  *     ESC [ 2J becomes ^Z + home
  *   - SGR and native ESC G attributes are dropped (the Freedom 100 displays
  *     ESC G's trailing byte as a stray character), colours are dropped
+ *   - DECSC/DECRC (ESC 7/8, used by apt's progress bar and any hardcoded
+ *     VT100 app) are emulated with the local cursor model: the F100 maps
+ *     ESC 7 to a screen "send page" and would re-print the whole screen
  *   - private modes, queries, and OSC/DCS/APC/PM payloads are consumed */
 static void passthrough_byte(vt100_t *vt, uint8_t byte)
 {
@@ -1164,6 +1167,39 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
             return;
         case '=': /* cursor address: row byte, then column byte */
             vt->pt_state = TERM_PT_CUP_ROW;
+            return;
+        case '7': /* DECSC save cursor: the Freedom 100 maps ESC 7 to "send
+                   * page" (it transmits the whole screen, which the ssh
+                   * channel echoes back - apt's frontend progress bar doubled
+                   * every line). Remember the position and emit nothing;
+                   * ESC 8 replays it as an absolute ESC = address. */
+            vt->pt_save_row = vt->pt_row;
+            vt->pt_save_col = vt->pt_col;
+            vt->pt_state = TERM_PT_TEXT;
+            return;
+        case '8': /* DECRC restore cursor: back to the last ESC 7 spot. */
+            {
+                int r = vt->pt_save_row;
+                int c = vt->pt_save_col;
+                if (r < 0) {
+                    r = 0;
+                } else if (r >= PT_ROWS) {
+                    r = PT_ROWS - 1;
+                }
+                if (c < 0) {
+                    c = 0;
+                } else if (c >= PT_COLS) {
+                    c = PT_COLS - 1;
+                }
+                if (r != vt->pt_row || c != vt->pt_col || vt->pt_wrap) {
+                    /* The restore moves the cursor (or a pending wrap has to
+                     * be cleared): replay it as an absolute ESC = address. A
+                     * save immediately followed by a restore in place emits
+                     * nothing. */
+                    pt_emit_cup(vt, r, c);
+                }
+                vt->pt_state = TERM_PT_TEXT;
+            }
             return;
         case ']': /* horizontal position, or an ANSI OSC */
             vt->pt_state = TERM_PT_HPA;

@@ -148,6 +148,9 @@ typedef struct {
     uint8_t pt_osc_len;
     int pt_row;           /* 0-based cursor row in the emulation model */
     int pt_col;           /* 0-based cursor column */
+    int pt_save_row;      /* DECSC save cursor (ESC 7): the F100 maps this to
+                           * "send page", so save/restore is emulated here */
+    int pt_save_col;
 
     /* Last-column wrap handling. The Freedom 100 wraps when a character lands
      * in the last column: the pending wrap fires on the next CR (moving to the

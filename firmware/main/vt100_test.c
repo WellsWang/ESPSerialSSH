@@ -646,6 +646,31 @@ static void test_native_translate(void)
     check(out_is(run("a\x1b[7mb\x1b[0mc")), "SGR reverse dropped on the 910");
     check(strcmp(g_out, "abc") == 0, "reverse bytes");
 
+    /* DECSC/DECRC (ESC 7 / ESC 8) are emulated with the cursor model: the
+     * F100 maps ESC 7 to a screen "send page" that would re-print the whole
+     * output. A save alone emits nothing. */
+    setup(&cfg);
+    check(out_is(run("a\x1b" "7b")), "DECSC save emits nothing");
+    check(strcmp(g_out, "ab") == 0, "save bytes");
+
+    /* Save and restore in place: nothing moves, nothing is emitted. */
+    setup(&cfg);
+    check(out_is(run("a\x1b" "7\x1b" "8b")), "save+restore in place is a no-op");
+    check(strcmp(g_out, "ab") == 0, "no-op bytes");
+
+    /* Save, move away, restore: the restore becomes an absolute ESC = back
+     * to the saved position so apt's progress bar still places its text. */
+    setup(&cfg);
+    check(out_is(run("ab\x1b" "7\x1b[10Cx\x1b" "8y")),
+          "DECSC/DECRC emulated");
+    check(strcmp(g_out, "ab\x1b= ,x\x1b= \"y") == 0,
+          "restore addresses saved spot");
+
+    /* ESC 8 with no prior ESC 7 restores to the top-left (DEC default). */
+    setup(&cfg);
+    check(out_is(run("z\x1b" "8y")), "DECRC without save homes");
+    check(strcmp(g_out, "z\x1b=  y") == 0, "unsaved restore bytes");
+
     /* Erase whole line (2K): home then ESC T. */
     setup(&cfg);
     check(out_is(run("ab\x1b[2K")), "EL 2K maps to home + ESC T");
