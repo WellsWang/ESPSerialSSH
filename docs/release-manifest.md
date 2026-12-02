@@ -188,7 +188,6 @@ PCB/
 | `firmware/*.log` | 历史测试日志 |
 | `firmware/p1-*.log`、`p2-*.log` 等 | 阶段测试记录，保留在开发环境即可 |
 | `.vscode/` | 个人编辑器配置 |
-| `VT100SSH/` | ESP-IDF 点灯示例，只用于工具链验证，不属于产品 |
 | `*.pyc`、`__pycache__/` | Python 缓存 |
 | `.sdk/`、临时目录 | 组件管理器/工具缓存 |
 | 任何包含真实 Wi-Fi/SSH 密码的文件 | 安全 |

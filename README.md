@@ -66,7 +66,6 @@ firmware/                 产品固件（ESP-IDF 工程）
   sdkconfig.app           产品模式配置片段
 binary/                   预编译固件（bootloader/分区表/应用/整片镜像）
 tools/                    串口抓流、菜单、回环和会话测试脚本
-VT100SSH/                 ESP-IDF 点灯示例（仅验证工具链，不属于产品）
 ```
 
 产品源码和构建文件的完整说明见 `docs/source-tree.md`；发布清单见 `docs/release-manifest.md`。
