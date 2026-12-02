@@ -8,7 +8,8 @@
 |---|---|
 | 项目名 | ESPSerialSSH |
 | 版本基线 | P12 |
-| Git 提交 | `7721fe3` |
+| 代码提交 | `7721fe3` |
+| 文档/发布提交 | `6e4f371` |
 | 发布日期 | 2026-12-03 |
 | 固件目标 | ESP32-S3-DevKitC-1 N16R8 |
 | 构建框架 | ESP-IDF v5.5.6 |
@@ -244,7 +245,7 @@ python -m esptool --chip esp32s3 -p COMx -b 460800 write_flash `
 ```powershell
 cd "D:\WellsCloudDisk\Projects\ESP8266 Projects\ESPSerialSSH"
 git status
-git archive --format=zip --prefix=ESPSerialSSH-7721fe3/ -o ESPSerialSSH-7721fe3-src.zip HEAD
+git archive --format=zip --prefix=ESPSerialSSH-6e4f371/ -o ESPSerialSSH-6e4f371-src.zip HEAD
 ```
 
 如果 `binary/`、`PCB/` 或未跟踪的硬件文档需要一起发布，先把它们加入版本控制并提交，再重新执行 `git archive`。不要用“压缩整个工作目录”的方式发布，否则会把 `build-*`、`managed_components/`、日志和本机 `sdkconfig` 一并带出。
