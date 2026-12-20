@@ -7,16 +7,16 @@
 | 项目 | 值 |
 |---|---|
 | 项目 | ESPSerialSSH |
-| 固件版本字符串 | `6e4f371-dirty` |
-| 代码基线 | P12，`7721fe3` |
-| 文档提交 | `6e4f371` |
-| 构建日期 | 2026-12-03 |
+| 固件版本字符串 | `0e09d4a` |
+| 代码基线 | P14，`0e09d4a` |
+| 文档提交 | `0e09d4a` |
+| 构建日期 | 2026-12-21 |
 | 目标芯片 | ESP32-S3（rev v0.2） |
 | Flash / PSRAM | 16 MB / 8 MB octal |
 | 构建框架 | ESP-IDF v5.5.6 |
-| 应用大小 | `0xf36d0`（997,072 字节）；factory 4 MB 分区剩余 76% |
+| 应用大小 | `0xf3890`（997,520 字节）；factory 4 MB 分区剩余 76% |
 
-关于 `-dirty`：构建时工作区还有未提交的硬件文档和 `PCB/` 目录（`docs/hardware-wiring.md`、`docs/hardware-io-and-wiring.md`、`PCB/`），这些文件不参与固件编译。固件代码本身对应 P12 基线 `7721fe3` 加文档提交 `6e4f371`。
+版本字符串为构建时的 Git 提交 `0e09d4a`，工作区跟踪文件干净；未跟踪的 `PCB/` 目录不参与固件编译。P14 包含 P13 的 TVI910 `vpa`/ANSI CSI 歧义修复、去掉 terminfo `hpa`/`vpa`，以及 P14 的终端 TX 真实空闲间隔节流修复。
 
 ## 文件清单
 
@@ -24,8 +24,8 @@
 |---|---:|---:|---|
 | `bootloader.bin` | 20,464 B | `0x0` | ESP-IDF 二级引导程序 |
 | `partition-table.bin` | 3,072 B | `0x8000` | 16 MB Flash 分区表 |
-| `espserialssh.bin` | 997,072 B | `0x20000` | 应用固件（factory 分区） |
-| `espserialssh-full.bin` | 1,128,144 B | `0x0` | 上述三者合并的整片镜像 |
+| `espserialssh.bin` | 997,520 B | `0x20000` | 应用固件（factory 分区） |
+| `espserialssh-full.bin` | 1,128,592 B | `0x0` | 上述三者合并的整片镜像 |
 | `SHA256SUMS.txt` | — | — | 四个二进制文件的 SHA256 |
 
 分区布局（`firmware/partitions.csv`）：
