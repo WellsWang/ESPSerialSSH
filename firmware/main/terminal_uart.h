@@ -38,6 +38,10 @@ esp_err_t terminal_uart_set_loopback(bool enable);
 void terminal_uart_flush(void);
 
 size_t terminal_uart_write(const uint8_t *data, size_t len, TickType_t timeout);
+
+/* Wait until the TX ring is empty and the UART has shifted out the last stop
+ * bit (TX done). Returns false on timeout. */
+bool terminal_uart_wait_tx_idle(TickType_t timeout);
 size_t terminal_uart_read(uint8_t *data, size_t len, TickType_t timeout);
 
 void terminal_uart_get_stats(terminal_uart_stats_t *out);

@@ -1,9 +1,9 @@
-# ESPSerialSSH 开发记录（P0–P12）
+# ESPSerialSSH 开发记录（P0–P14）
 
 本文整理 ESPSerialSSH 从工程初始化到当前版本的开发过程、关键决策、缺陷根因和验证结果。它是开发历史的主记录；模块实现细节见 `docs/source-modules.md`，源码目录见 `docs/source-tree.md`，发布清单见 `docs/release-manifest.md`。
 
-- 记录日期：2026-12-03
-- 代码基线：`7721fe3`（P12）
+- 记录日期：2026-12-03（P0–P12），2026-12-20 增补 P13、P14，2026-12-21 发布
+- 代码基线：`7721fe3`（P12）；P13/P14 为本次 P14 发布内容
 - 目标硬件：ESP32-S3-DevKitC-1 N16R8 + MAX3232 + Liberty Freedom 100（TeleVideo 910 兼容）
 - 固件框架：ESP-IDF v5.5.6
 
@@ -62,6 +62,8 @@ SSH server (OpenSSH, password auth, PTY)
 | P10 | 2026-11-28 ~ 12-01 | 20 个提交 | TeleVideo 910/Freedom 100 真机适配与稳定性 |
 | P11 | 2026-12-01 | `e77dc93` | 去掉 ESC G 反显，修复尾字节被当文字打印 |
 | P12 | 2026-12-03 | `7721fe3` | 模拟 DECSC/DECRC，修复 apt 前端二次输出 |
+| P13 | 2026-12-20 | `7721fe3` 后 P14 发布 | 修复 native vpa 行 16–23 与 ANSI CSI 的歧义；terminfo 去掉 hpa/vpa |
+| P14 | 2026-12-20 | `7721fe3` 后 P14 发布 | 修复终端 TX 分块节流未真正留出线路间隔（termtris LEVEL 行偶发错乱） |
 
 ## 4. 分阶段记录
 
@@ -285,6 +287,51 @@ P10 的主要修复按时间顺序：
 - 实机重新抓取 apt 前端 remove + install btop 完整流 24,341 字节：`ESC 7`=0、`ESC 8`=0、US(0x1F)=0；`Unpacking`/`Setting up`/`Selecting`/`Fetched` 各 1 次；最终 `btop 1.4.6-2` 安装成功。
 - 用户实机目视确认 apt 安装界面不再重复输出、无 `^_`、无空格错位。
 
+### P13：修复 TVI910 `vpa` 行 16–23 被误判为 ANSI CSI（termtris 消行后花屏）
+
+现象：真机运行 `termtris/termtris.py` 时，消行重绘后画面残留 `=4N`/`=5B` 等文字，棋盘与模型错位。
+
+定位过程：
+
+1. COM3 抓取的原始字节流中出现缺失 ESC 的 `=5B`，同时串口统计 `tx_drop=0`、`rx_ovf=0`、`frame=0`，排除 UART 丢字节和线路问题。
+2. 服务器侧同一帧的 curses 原始输出为 `ESC = 3 >` 后接 `ESC [ 4`（12 个空格）再接 `ESC = 5 B`：即 TVI910 `vpa` 到第 20 行（`'4'` = 20+32）、写 12 个空格、再 `cup`。
+3. `vt100.c` 的 native CSI 解析只把 `ESC [` 后的 `0x20..0x2F`（行 0–15）当作 vpa；行 16–23 的地址字节为 `'0'..'7'`，被当成 ANSI CSI 参数字节。随后的空格被当成 CSI 中间字节，遇到下一个 `ESC` 时序列被中止并吞掉 ESC，剩余 `=5B` 作为普通文本打印，光标模型也随之错位。
+4. 用宿主 `vt100.c` 回放服务器流可复现完全相同的畸形字节（输入 980 B → 输出 964 B，恰好少了 `ESC [ 4` + 12 个空格 + 下一序列的 ESC）。
+
+修复：
+
+- `vt100.c`：native 模式下，若 `ESC [` 后首字节为 `'0'..'7'`，暂记为 vpa 候选；遇到空格/标点等中间字节或无法继续 CSI 的控制字节时，按 vpa 输出 `ESC [ addr`，把缓冲的后续字节作为文本重放，并更新光标模型；遇到合法 CSI 终止字节仍按 ANSI CSI 翻译。
+- `docs/tvi910.terminfo`：不再声明 `hpa`/`vpa`（列 16–25、行 16–23 的地址字节与 ANSI OSC/CSI 起始字节重叠），所有定位由无歧义的 `cup`（`ESC = row col`）完成；同时把误放在能力列表中间的 `#` 注释移到文件头（原文件直接 `tic` 会报错）。
+- 服务器 `~/.terminfo/t/tvi910` 已用 `tic` 重新编译安装。
+
+验证：
+
+- 宿主 vt100 测试 200 项全部通过（新增 vpa 行 20/23、跨块、模型跟随、CSI 仍可翻译等 9 项检查）；修复后宿主回放 `o2_raw_server.bin` 与输入逐字节一致。
+- 实机重新构建并烧录 `build-app`，COM6 启动进入 `TERM=tvi910 80x24`；COM3 自动试玩 termtris 14 块、消 4 行，逐块屏幕与内部模型全部一致；抓流 1,735 B 中 `ESC [`/`ESC ]` 均为 0，`ESC =` 地址全部合法，COM6 统计 `tx_drop=0`。
+- 实机直接通过服务器 `printf` 注入旧式 `ESC [ 4` + 12 个空格 + `ESC = 5 B`，COM3 收到的字节完整无缺（固件回退逻辑生效）。
+
+### P14：修复终端 TX 分块节流未生效（termtris 初始化 LEVEL 行偶发错乱）
+
+现象：真机运行 `termtris.py` 初始化界面时，LEVEL 行偶尔出现错乱（如残留 `=...` 字样），有时又完全正常。
+
+定位过程：
+
+1. 连续 50 次启动 termtris，COM3 抓取服务器到终端的字节流并用屏幕模型还原：全部正确，`LEVEL      1` 与 NEXT 预览均在正确位置；宿主 `echo_stream` 回放同样逐字节一致。当前新 terminfo 下游戏流只有 `^Z`、`ESC = row col` 和可打印字符，没有 `ESC [`/`ESC ]`，故不是 P13 的 ANSI 解析问题。
+2. 分析 curses 输出顺序：termtris 每帧最后绘制 NEXT 预览（位于第 6 行，即 LEVEL 行），`refresh()` 末尾会把物理光标同步到预览块末尾（如 `ESC = & a`，第 6 行第 65 列附近）。若线路丢字节恰好丢掉该定位序列的 ESC，剩余的 `= & a` 就会作为普通文本打印在 LEVEL 行上——这就是“画下一个 BLOCK”与 LEVEL 行错乱的联系。
+3. 检查 P10 加入的 32 B/15 ms 分块节流：`terminal_uart_write()` 只把数据写入 4 KB TX 环形缓冲，`uart_sink()` 在入队之间 `vTaskDelay(15 ms)`，而 `uart_tx_task` 一直在以 9600 baud 连续发送，线路上并没有 15 ms 空闲间隔。用 COM3 按到达时间统计，初始帧 739–743 B 连续约 0.77 s 发完（约 960 B/s），证实节流实际上未生效，Freedom 100 在连续突发下仍会偶发丢字节。
+
+修复：
+
+- `terminal_uart.c/h`：新增 `terminal_uart_wait_tx_idle()`，等待 TX 环形缓冲清空、TX 任务不忙，并调用 `uart_wait_tx_done()` 确认最后一个停止位已发完；`uart_tx_task` 用 `s_tx_busy` 标记发送中状态，避免与空闲检查竞争。
+- `ssh_session.c` 的 `uart_sink()`：每写 32 B 后先 `terminal_uart_wait_tx_idle()`，再 `vTaskDelay(15 ms)`，确保线路上真实出现“32 B 连续发送（约 33 ms）+ 15 ms 空闲”的节流节奏。`menu_port.c` 的 `paced_write()` 与 `term_probe.c` 的 `tx()` 同样补上 TX idle 等待。
+- `vt100_test.c`：新增 LEVEL 行 NEXT 预览与帧尾光标同步字节（`ESC = & [ ...`、`ESC = & a`）在 native 透传中保持不变的回归检查。
+
+验证：
+
+- 宿主 vt100 测试 201 项全部通过。
+- COM3 时序复测：首帧 739–743 B 用时约 1.07–1.09 s（约 683 B/s），符合 32 B@9600 + 15 ms 空闲的线速；不再是无间隔的 960 B/s 连续流。
+- 修复后重复启动 termtris 20 次均正常；`play_termtris.py` 自动试玩 13 块、消 4 行，逐块屏幕与模型一致；COM6 统计 `rx_ovf=0`、`tx_drop=0`、`frame=0`。
+
 ## 5. 关键设计决策
 
 | 决策 | 原因 |
@@ -309,6 +356,8 @@ P10 的主要修复按时间顺序：
 | P10-cell | top 底行右单元格触发滚屏 | 写底行最后一列立即滚屏 | 暂存右单元格，按后续字节判断丢弃或输出 |
 | P10-escg | 属性序列尾字节被打印 | `ESC G` 未被终端正确消费 | 固件吞掉 `ESC G` + 属性字节，禁用反显 |
 | P12-apt | apt 前端输出重复、带 `^_` 和空格 | `ESC 7` 被终端解释为 Send Page，整屏回传后经 pty 回显 | 固件模拟 DECSC/DECRC，不下发 `ESC 7/8` |
+| P13-vpa | termtris 消行后画面残留 `=4N`/`=5B`，UI 错位 | 行 16–23 的 TVI910 vpa 地址 `'0'..'7'` 被当成 ANSI CSI 参数，吞掉后续 ESC | native CSI 暂存 vpa 候选并按后续字节回退；terminfo 去掉 hpa/vpa 改用 cup |
+| P14-pacing | termtris 初始化时 LEVEL 行偶尔残留 `=...` 等错乱 | 32 B/15 ms 节流只延迟入队，TX 环让线路仍连续发送，Freedom 100 偶发丢字节；帧尾光标同步正好落在 LEVEL 行 | `terminal_uart_wait_tx_idle()` 等 TX 真正发完后再空闲 15 ms，菜单/会话/探针统一使用 |
 
 ## 7. 验证与测试汇总
 
@@ -316,7 +365,7 @@ P10 的主要修复按时间顺序：
 
 | 测试 | 断言数 | 结果 |
 |---|---:|---|
-| vt100 | 191 | PASS |
+| vt100 | 201 | PASS |
 | term_profile | 31 | PASS |
 | term_input | 34 | PASS |
 | menu | 130 | PASS |
@@ -324,7 +373,7 @@ P10 的主要修复按时间顺序：
 | wifi_util | 31 | PASS |
 | ssh_util | 27 | PASS |
 
-合计 513 项断言，0 失败（2026-12-03 复跑）。
+合计 523 项断言，0 失败（2026-12-03 复跑；2026-12-20 P14 复跑 vt100 201 项）。
 
 ### 7.2 设备端
 
@@ -340,6 +389,7 @@ P10 的主要修复按时间顺序：
 - 菜单、shell、top、apt、apt-get、vim 等场景完成实机验证。
 - P11：apt-get 抓流 0 ESC。
 - P12：apt 前端抓流 0 个 `ESC 7/8`、0 个 `0x1F`，关键文本各出现一次。
+- P13：termtris 实机消 4 行逐块一致，抓流 0 个 `ESC [`/`ESC ]`；旧式 `ESC [ 4` + 空格 + `ESC = 5 B` 注入字节完整通过。
 - 用户目视确认 apt 安装界面正常。
 
 ## 8. 已知限制与后续工作
@@ -357,7 +407,7 @@ P10 的主要修复按时间顺序：
 
 | 项目 | 版本/值 |
 |---|---|
-| 代码基线 | `7721fe3`（P12） |
+| 代码基线 | `7721fe3`（P12）+ P13/P14（P14 发布） |
 | ESP-IDF | v5.5.6 |
 | libssh2 | `skuodi/libssh2_esp` 1.1.0 |
 | LED 驱动 | `espressif/led_strip` 3.1.1 |
@@ -373,3 +423,5 @@ P10 的主要修复按时间顺序：
 - 真机串口抓流与终端渲染脚本输出。
 - 设备启动日志和各阶段测试日志（仓库根目录及 `firmware/*.log`，日志文件不进入发布包）。
 - 2026-12-03 P12 宿主测试与 apt 前端抓流复测。
+- 2026-12-20 P13 宿主测试、termtris 实机抓流与 COM6 统计。
+- 2026-12-20 P14 宿主测试、COM3 逐字节到达时序与 termtris 实机回归。

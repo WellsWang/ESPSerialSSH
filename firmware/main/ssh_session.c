@@ -68,7 +68,11 @@ static void uart_sink(void *ctx, const char *data, size_t len)
 {
     (void)ctx;
     /* The Freedom 100 drops bytes in intermittent bursts: send in short
-     * blocks with idle gaps so its receiver can drain between runs. */
+     * blocks with real idle gaps on the wire so its receiver can drain between
+     * runs. terminal_uart_write only enqueues into the 4 KB TX ring; the UART
+     * task keeps transmitting at 9600 baud, so sleeping here without waiting
+     * for TX idle produced no gaps at all. Wait until the block has left the
+     * UART, then leave the line idle for the gap. */
     const size_t chunk = 32;
     size_t off = 0;
     while (off < len) {
@@ -82,6 +86,7 @@ static void uart_sink(void *ctx, const char *data, size_t len)
         if (sent == 0 || off >= len) {
             break;
         }
+        terminal_uart_wait_tx_idle(pdMS_TO_TICKS(500));
         vTaskDelay(pdMS_TO_TICKS(15));
     }
 }

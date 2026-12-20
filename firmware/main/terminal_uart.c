@@ -42,6 +42,7 @@ static TaskHandle_t s_tx_task;
 static terminal_uart_stats_t s_stats;
 static terminal_uart_config_t s_config;
 static bool s_initialized;
+static volatile bool s_tx_busy;
 
 static uart_word_length_t to_word_length(uint8_t data_bits)
 {
@@ -145,8 +146,16 @@ static void uart_tx_task(void *arg)
             continue;
         }
 
+        /* From here until uart_write_bytes returns (or uart_tx_task is done
+         * feeding the hardware FIFO), the ring may be empty while bytes are
+         * still queued in the UART. terminal_uart_wait_tx_idle watches this
+         * flag together with the ring and uart_wait_tx_done. */
+        s_tx_busy = true;
+        __sync_synchronize();
         size_t count = ring_buffer_read(&s_tx_ring, buffer, sizeof(buffer));
         if (count == 0) {
+            __sync_synchronize();
+            s_tx_busy = false;
             continue;
         }
 
@@ -157,6 +166,8 @@ static void uart_tx_task(void *arg)
         if (written < 0) {
             s_stats.tx_dropped += (uint32_t)count;
         }
+        __sync_synchronize();
+        s_tx_busy = false;
     }
 }
 
@@ -288,6 +299,32 @@ size_t terminal_uart_write(const uint8_t *data, size_t len, TickType_t timeout)
         s_stats.tx_dropped += (uint32_t)(len - total);
     }
     return total;
+}
+
+bool terminal_uart_wait_tx_idle(TickType_t timeout)
+{
+    if (!s_initialized) {
+        return false;
+    }
+
+    TickType_t start = xTaskGetTickCount();
+    for (;;) {
+        __sync_synchronize();
+        if (ring_buffer_used(&s_tx_ring) == 0 && !s_tx_busy) {
+            TickType_t elapsed = xTaskGetTickCount() - start;
+            TickType_t remain = (elapsed >= timeout) ? 0 : (timeout - elapsed);
+            if (uart_wait_tx_done(UART_PORT, remain) == ESP_OK) {
+                __sync_synchronize();
+                if (ring_buffer_used(&s_tx_ring) == 0 && !s_tx_busy) {
+                    return true;
+                }
+            }
+        }
+        if ((xTaskGetTickCount() - start) >= timeout) {
+            return false;
+        }
+        delay_ms(1);
+    }
 }
 
 size_t terminal_uart_read(uint8_t *data, size_t len, TickType_t timeout)

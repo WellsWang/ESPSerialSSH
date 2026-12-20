@@ -195,6 +195,7 @@ static void handle_codepoint(vt100_t *vt, uint32_t cp)
 #define PT_ROWS 24
 
 static void pt_fire_wrap(vt100_t *vt);
+static void passthrough_byte(vt100_t *vt, uint8_t byte);
 
 static void handle_c0(vt100_t *vt, uint8_t byte)
 {
@@ -974,12 +975,41 @@ static void pt_csi_dispatch(vt100_t *vt, char final)
     }
 }
 
+/* The first byte after ESC [ was in '0'..'7' (TVI910 vpa rows 16..23, which
+ * collide with ANSI CSI parameter digits), and the bytes that followed cannot
+ * be a CSI (a control byte arrived, or a space/punctuation intermediate after
+ * the address). Emit the pending ESC [ <addr> as the native vpa it is, replay
+ * any bytes buffered after the address as the text they are, and leave the
+ * state in TEXT so the caller processes the deciding byte normally. */
+static void pt_csi_vpa_fallback(vt100_t *vt)
+{
+    uint8_t addr = (uint8_t)vt->pt_params[0];
+    int row = pt_addr_value(addr);
+    vt->pt_past_bottom = (row >= PT_ROWS);
+    if (row >= PT_ROWS) {
+        row = PT_ROWS - 1;
+    }
+    vt->pt_row = row;
+    vt->pt_wrap = false;
+    vt->pt_csi_vpa_candidate = false;
+    vt->pt_state = TERM_PT_TEXT;
+    put(vt, 0x1B);
+    put(vt, '[');
+    put(vt, (char)pt_addr_byte(row, PT_ROWS - 1));
+
+    size_t buffered = vt->pt_params_len;
+    vt->pt_params_len = 0;
+    for (size_t i = 1; i < buffered; i++) {
+        passthrough_byte(vt, (uint8_t)vt->pt_params[i]);
+    }
+}
+
 static void pt_csi_byte(vt100_t *vt, uint8_t byte)
 {
-    /* ESC [ is also the TVI910 vpa capability: ESC [ (row+32), rows 0..15 use
-     * bytes 0x20..0x2F. ANSI sequences do not start with an intermediate byte
-     * in practice, so those are taken as vpa; anything starting with a digit or
-     * a private marker is an ANSI CSI. */
+    /* ESC [ is also the TVI910 vpa capability: ESC [ (row+32). Rows 0..15 use
+     * bytes 0x20..0x2F, which cannot start an ANSI CSI; rows 16..23 use
+     * '0'..'7', which look like CSI parameter digits and are resolved below
+     * from what follows the address byte. */
     if (vt->pt_params_len == 0 && byte >= 0x20 && byte <= 0x2F) {
         int row = pt_addr_value(byte);
         vt->pt_past_bottom = (row >= PT_ROWS);
@@ -995,18 +1025,40 @@ static void pt_csi_byte(vt100_t *vt, uint8_t byte)
         return;
     }
     if (byte >= 0x20 && byte <= 0x3F) {
+        if (vt->pt_csi_vpa_candidate && byte <= 0x2F) {
+            /* TVI910 vpa is complete after its single address byte, so a
+             * space or punctuation here is the text that followed the vpa
+             * (rows 16..23 pads lines with spaces, as in curses redraws),
+             * not a CSI intermediate. */
+            pt_csi_vpa_fallback(vt);
+            passthrough_byte(vt, byte);
+            return;
+        }
+        if (vt->pt_params_len == 0 && byte >= 0x30 && byte <= 0x37) {
+            vt->pt_csi_vpa_candidate = true;
+        }
         if (vt->pt_params_len + 1 < sizeof(vt->pt_params)) {
             vt->pt_params[vt->pt_params_len++] = (char)byte;
             vt->pt_params[vt->pt_params_len] = '\0';
+        } else {
+            /* Too long for a one-byte vpa address: a real CSI sequence. */
+            vt->pt_csi_vpa_candidate = false;
         }
         return;
     }
     if (byte >= 0x40 && byte <= 0x7E) {
+        vt->pt_csi_vpa_candidate = false;
         pt_csi_dispatch(vt, (char)byte);
         vt->pt_state = TERM_PT_TEXT;
         return;
     }
     /* Anything else aborts the sequence. */
+    if (vt->pt_csi_vpa_candidate) {
+        pt_csi_vpa_fallback(vt);
+        passthrough_byte(vt, byte);
+        return;
+    }
+    vt->pt_csi_vpa_candidate = false;
     vt->pt_state = TERM_PT_TEXT;
 }
 
@@ -1163,6 +1215,7 @@ static void passthrough_byte(vt100_t *vt, uint8_t byte)
         switch (byte) {
         case '[':
             vt->pt_params_len = 0;
+            vt->pt_csi_vpa_candidate = false;
             vt->pt_state = TERM_PT_CSI;
             return;
         case '=': /* cursor address: row byte, then column byte */
@@ -1435,6 +1488,7 @@ void vt100_flush(vt100_t *vt)
         /* Drop whatever a truncated ANSI sequence left behind. */
         vt->pt_state = TERM_PT_TEXT;
         vt->pt_osc_len = 0;
+        vt->pt_csi_vpa_candidate = false;
         if (vt->pt_hold_cr != 0) {
             /* Stream ended while a bottom-row wrap CR was held: no frame tail
              * can follow, so emit it rather than lose the newline. */

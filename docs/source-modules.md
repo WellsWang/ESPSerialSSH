@@ -1,6 +1,6 @@
 # ESPSerialSSH 模块代码说明
 
-本文按模块说明最终固件（P12，`7721fe3`）的代码职责、关键接口、依赖关系和数据流。只描述产品固件实际使用的模块；测试文件和临时脚本不在这里展开。
+本文按模块说明最终固件（P14，基线 P12 `7721fe3` 加 P13/P14 修复）的代码职责、关键接口、依赖关系和数据流。只描述产品固件实际使用的模块；测试文件和临时脚本不在这里展开。
 
 ## 1. 阅读约定
 
@@ -121,6 +121,7 @@
 - `terminal_uart_init()`：安装驱动、配置参数和引脚、创建 RX/TX 任务。
 - `terminal_uart_set_config()`：运行时改波特率/数据位/校验/停止位。
 - `terminal_uart_read()` / `terminal_uart_write()`：带超时的环形缓冲读写。
+- `terminal_uart_wait_tx_idle()`：等待 TX 环形缓冲清空且 UART 移位寄存器发完最后一位，用于在线上真正留出空闲间隔。
 - `terminal_uart_set_loopback()`：内部回环测试。
 - `terminal_uart_get_stats()`：读取累计统计。
 
@@ -327,6 +328,7 @@ VT100 配置下不做翻译。F 键宏的尾随 CR 会被丢弃，避免命令�
 2. **原生 TeleVideo 910 模式**（`cfg.passthrough = true`）
    - TVI910 控制序列直接透传：`ESC =`、`ESC ]`、`ESC G`、`ESC T`、`ESC Y`、`ESC I`、`^Z`、`^H/^J/^K/^L`。
    - ANSI CSI 光标移动翻译成 `ESC = row col`，`ESC[K` → `ESC T`，`ESC[0J` → `ESC Y`，`ESC[2J` → `^Z` + home。
+   - TVI910 `vpa` 的行 0–15 地址字节是 `0x20..0x2F`，直接透传；行 16–23 地址为 `'0'..'7'`，与 ANSI CSI 参数数字冲突，先记为候选（`pt_csi_vpa_candidate`），后续是空格/标点或控制字节时回退为 vpa + 文本，遇到合法 CSI 终止字节才按 CSI 翻译。配套的 `docs/tvi910.terminfo` 不声明 `hpa`/`vpa`，避免 curses 生成这些有歧义的序列。
    - 维护光标模型：`pt_row`、`pt_col`、`pt_wrap`、`pt_drop_lf`、`pt_past_bottom`、`pt_hold_cr`、`pt_hold_cell`。
    - `ESC 7/8`（DECSC/DECRC）在固件内模拟，不下发；`ESC 8` 需要移动时转成 `ESC =`。
 
@@ -338,7 +340,7 @@ VT100 配置下不做翻译。F 键宏的尾随 CR 会被丢弃，避免命令�
 
 状态机：普通文本、ESC、字符集、CSI、OSC、DCS/APC/PM、字符串内 ESC；native 模式另有 CUP/HPA/属性/OSC 消歧状态。
 
-注意：P10/P11/P12 的所有 Freedom 100 特殊行为都在这里实现；修改 wrap/光标逻辑前应先跑 `vt100_test.c` 并用真机抓流回归。
+注意：P10/P11/P12/P13/P14 的所有 Freedom 100 特殊行为都在这里实现；修改 wrap/光标逻辑前应先跑 `vt100_test.c` 并用真机抓流回归。
 
 #### `vt100_charset.c` / `vt100_charset.h`
 
@@ -430,7 +432,7 @@ VT100 配置下不做翻译。F 键宏的尾随 CR 会被丢弃，避免命令�
 轮询 `ssh_session_poll()`：
 
 - 服务器 → 终端：`libssh2_channel_read()` → `vt100_feed()` → `uart_sink()`。
-- `uart_sink()` 按 32 B 分块写 UART1，块间 15 ms，防止 Freedom 100 丢字节。
+- `uart_sink()` 按 32 B 分块写 UART1，每块先用 `terminal_uart_wait_tx_idle()` 等它真正发完（TX 环清空且 UART TX done），再空闲 15 ms，在线路上形成真实的 15 ms 间隔，防止 Freedom 100 丢字节。仅调用 `terminal_uart_write()` 后 `vTaskDelay()` 只是写入 4 KB TX 环，线路仍连续 9600 baud 发送，不会产生间隔。
 - 底行右单元格暂存超过 60 ms 且没有后续数据时，`vt100_release_hold()` 释放。
 - 终端 → 服务器：`terminal_uart_read()` → `term_input_feed()` → 1 KB TX 缓冲 → `libssh2_channel_write()`。
 - keepalive 按配置调用 `libssh2_keepalive_send()`。

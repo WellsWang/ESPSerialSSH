@@ -308,7 +308,7 @@ static void fill_diagnostics(menu_t *menu)
 
     menu->diag.slot = config_store_last_slot();
     menu->diag.configured = config_is_configured(&menu->saved);
-    snprintf(menu->diag.version, sizeof(menu->diag.version), "P10 / IDF %s",
+    snprintf(menu->diag.version, sizeof(menu->diag.version), "P14 / IDF %s",
              esp_get_idf_version());
     term_strap_describe(menu->diag.term, sizeof(menu->diag.term));
 
@@ -389,6 +389,9 @@ static size_t paced_write(const uint8_t *buf, size_t len)
         if (sent == 0 || off >= len) {
             break;
         }
+        /* Wait for the chunk to actually leave the UART before the idle gap;
+         * terminal_uart_write alone only queues it in the TX ring. */
+        terminal_uart_wait_tx_idle(pdMS_TO_TICKS(1000));
         vTaskDelay(pdMS_TO_TICKS(MENU_TX_GAP_MS));
     }
     return off;

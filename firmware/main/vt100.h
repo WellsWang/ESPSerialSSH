@@ -144,6 +144,10 @@ typedef struct {
      * itself: ESC =, ESC ] and the ADM-3A control characters all move it. */
     char pt_params[16];   /* CSI parameters since ESC [ */
     size_t pt_params_len;
+    /* The first byte after ESC [ was 0x30..0x37: either an ANSI CSI parameter
+     * digit or a TVI910 vpa address for rows 16..23. Stays true until the
+     * sequence proves to be a real CSI or turns out to be vpa + text. */
+    bool pt_csi_vpa_candidate;
     char pt_osc[5];       /* digits of a possible OSC command (0..4 chars) */
     uint8_t pt_osc_len;
     int pt_row;           /* 0-based cursor row in the emulation model */

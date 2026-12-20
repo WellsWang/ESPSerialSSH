@@ -820,7 +820,7 @@ void menu_render(const menu_t *menu, menu_screen_t *screen)
         menu_screen_puts(screen, MENU_ROWS - 2, 1,
                          "Enter = select   Esc = back   Up/Down = move   Left/Right = change");
     }
-    snprintf(line, sizeof(line), "Menu: %dx24 ASCII | %s | P10 | %s repaint",
+    snprintf(line, sizeof(line), "Menu: %dx24 ASCII | %s | P14 | %s repaint",
              screen->cols, profile->short_name,
              profile->native ? "Ctrl+R" : "Ctrl+L");
     menu_screen_puts(screen, MENU_ROWS - 1, 1, line);
@@ -854,7 +854,7 @@ void menu_init(menu_t *menu, const app_config_t *cfg, uint32_t now_ms)
     menu->selected = 0;
     menu->last_activity_ms = now_ms;
     menu->timeout_ms = (uint32_t)cfg->system.menu_timeout_sec * 1000u;
-    snprintf(menu->diag.version, sizeof(menu->diag.version), "P10");
+    snprintf(menu->diag.version, sizeof(menu->diag.version), "P14");
     menu->diag.slot = '-';
 
     menu->scan.count = 0;

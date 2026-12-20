@@ -599,6 +599,15 @@ static void test_native_passthrough(void)
     out = run("x\xE2\x94\x80y"); /* truncated UTF-8 followed by text */
     check(strstr(out, "-") != NULL, "valid box drawing still works");
 
+    /* termtris draws the next-piece preview on the LEVEL row with TVI910 cup
+     * addresses whose column bytes overlap '[' '\\' ']' etc. (row 6 col 59 is
+     * ESC = & '['), then finishes each frame with a trailing cursor sync back
+     * to that row. Native mode must pass the whole stream through untouched. */
+    setup(&cfg);
+    const char *board =
+        "\x1b=&)| LEVEL\x1b=&81 |  |\x1b=&R|  |\x1b=&[[][][]\x1b=&f|\x1b=&a";
+    check(out_is(run(board)), "LEVEL row preview and trailing cursor sync unchanged");
+
     end_group("P10-native", before);
 }
 
@@ -771,6 +780,42 @@ static void test_native_controls(void)
     setup(&cfg);
     check(out_is(run("\x1b[!x")), "vpa passes");
     check(strcmp(g_out, "\x1b[!x") == 0, "vpa bytes");
+
+    /* Rows 16..23 encode as '0'..'7', the same bytes as ANSI CSI parameter
+     * digits. A space/punctuation after the address is text that followed the
+     * vpa (curses pads those rows with spaces before the next ESC = move),
+     * not a CSI intermediate. This is the sequence that used to swallow the
+     * ESC of the next cup and print "=5B" on screen. */
+    setup(&cfg);
+    check(out_is(run("\x1b[4            \x1b=5B")), "vpa row 20 + padding");
+    check(strcmp(g_out, "\x1b[4            \x1b=5B") == 0,
+          "vpa row 20 bytes unchanged");
+
+    /* The same sequence split across SSH reads still resolves as vpa. */
+    setup(&cfg);
+    g_out_len = 0;
+    vt100_feed(&g_vt, "\x1b[4", 3);
+    vt100_feed(&g_vt, "    ", 4);
+    vt100_feed(&g_vt, "\x1b=5B", 4);
+    vt100_flush(&g_vt);
+    g_out[g_out_len] = '\0';
+    check(out_is("\x1b[4    \x1b=5B"), "split vpa row 20 resolves");
+
+    /* The cursor model follows the vpa address, not the CSI digits. */
+    setup(&cfg);
+    check(out_is(run("\x1b[4\x1b[2A")), "vpa row 20 then CSI up 2");
+    check(strcmp(g_out, "\x1b[4\x1b=2 ") == 0, "model row after vpa row 20");
+
+    /* Digits and punctuation after a bottom-row vpa address are text too. */
+    setup(&cfg);
+    check(out_is(run("\x1b[712; x")), "vpa row 23 + digits/punctuation");
+    check(strcmp(g_out, "\x1b[712; x") == 0, "vpa row 23 text bytes");
+
+    /* Real ANSI CSI sequences keep translating: digits followed by a final
+     * byte are still a CSI (the vpa candidate only falls back on text). */
+    setup(&cfg);
+    check(out_is(run("\x1b[2J\x1b[5Cx")), "CSI still translated after digits");
+    check(strcmp(g_out, "\x1a\x1b=  \x1b= %x") == 0, "CSI digits bytes");
 
     /* A real top frame: clear, attribute, text, then home. */
     setup(&cfg);

@@ -260,7 +260,7 @@ SSH 主机密钥：
 - `docs/requirements.md` — 需求基线
 - `docs/development-plan.md` — 分阶段开发计划
 - `docs/test-plan.md` — 测试计划和验收映射
-- `docs/development-record.md` — P0–P12 开发记录、缺陷根因和验证结果
+- `docs/development-record.md` — P0–P14 开发记录、缺陷根因和验证结果
 - `docs/source-modules.md` — 每个模块的代码说明
 - `docs/source-tree.md` — 产品固件源码目录和文件说明
 - `docs/release-manifest.md` — 源码/二进制发布清单
@@ -303,8 +303,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 ## 版本状态
 
-- 当前基线：P12，提交 `7721fe3`
+- 当前版本：P14（代码基线 P12 `7721fe3` + P13/P14 修复）
 - 目标硬件：ESP32-S3-DevKitC-1 N16R8
 - 终端：Liberty Freedom 100 / TeleVideo 910，VT100 兼容终端
 - 开发框架：ESP-IDF v5.5.6
-- 验证：宿主 513 项断言、设备端配置/UART/Wi-Fi/SSH 测试、Freedom 100 真机 shell/menu/apt 回归均通过
+- 验证：宿主 523 项断言、设备端配置/UART/Wi-Fi/SSH 测试、Freedom 100 真机 shell/menu/apt/termtris 回归均通过

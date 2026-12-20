@@ -40,6 +40,7 @@ static void tx(const char *data, size_t len)
         if (sent == 0 || off >= len) {
             break;
         }
+        terminal_uart_wait_tx_idle(pdMS_TO_TICKS(500));
         vTaskDelay(pdMS_TO_TICKS(TX_GAP_MS));
     }
 }
