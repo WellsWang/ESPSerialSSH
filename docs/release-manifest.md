@@ -48,7 +48,7 @@ docs/hardware-io-and-wiring.md
 docs/tvi910.terminfo
 ```
 
-说明：`hardware-wiring.md` 与 `hardware-io-and-wiring.md` 已纳入版本控制，随源码发布；`PCB/` 硬件设计源文件是否发布另行决定。
+说明：`hardware-wiring.md` 与 `hardware-io-and-wiring.md` 已纳入版本控制，随源码发布；硬件设计源文件位于 `pcb/`，3D 模型位于 `3Dmodel/`。
 
 ### 2.3 固件目录 `firmware/`
 
@@ -150,13 +150,13 @@ tools/menu_probe.py
 tools/rs232_echo_test.py
 tools/serial_capture.py
 tools/session_probe.py
+tools/termtris.py
+tools/termtris2.py
 ```
 
-这些脚本用于菜单抓屏、RS-232 回环、串口抓流和会话驱动，是测试和现场诊断工具，不参与固件编译。
+这些脚本用于菜单抓屏、RS-232 回环、串口抓流和会话驱动，不参与固件编译。`termtris.py` 和 `termtris2.py` 是两个不同版本的终端俄罗斯方块游戏，可在 Freedom 100 / VT100 终端中运行，用于测试 curses 显示、键盘输入和终端兼容性。
 
-### 2.5 预编译固件目录 `binary/`（可选）
-
-如果发布预编译固件，包含：
+### 2.5 预编译固件目录 `binary/`
 
 ```text
 binary/README.md
@@ -169,13 +169,23 @@ binary/SHA256SUMS.txt
 
 各文件含义和烧录地址见 `binary/README.md`。
 
-### 2.6 硬件设计（可选）
+### 2.6 硬件设计与 3D 模型
 
 ```text
-PCB/
+pcb/src/ESPSSHtty.eprj2
+pcb/src/Schematic.pdf
+pcb/BOM/InteractiveBOM.html
+pcb/Gerber/Gerber.zip
+3Dmodel/src/README.md
+3Dmodel/src/upper.sc
+3Dmodel/src/bottom.sc
+3Dmodel/src/button.sc
+3Dmodel/step/upper.step
+3Dmodel/step/bottom.step
+3Dmodel/step/button.step
 ```
 
-`PCB/` 是硬件设计资料，是否随源码发布取决于发布范围。它不参与固件编译。若发布，应确认其中不包含个人账号、密钥或供应商私有资料。
+`pcb/` 是硬件设计资料（EasyEDA Pro 工程、原理图、Interactive BOM 和 Gerber），不参与固件编译。`3Dmodel/src/` 中的 `.sc` 文件是 SolidCraft 源文件，需要使用 SolidCraft 软件打开；`3Dmodel/step/` 是导出的 STEP 模型。发布前应确认其中不包含个人账号、密钥或供应商私有资料。
 
 ## 3. 不进入源码发布包的内容
 
@@ -247,7 +257,7 @@ git status
 git archive --format=zip --prefix=ESPSerialSSH-0e09d4a/ -o ESPSerialSSH-0e09d4a-src.zip HEAD
 ```
 
-如果 `binary/`、`PCB/` 或未跟踪的硬件文档需要一起发布，先把它们加入版本控制并提交，再重新执行 `git archive`。不要用“压缩整个工作目录”的方式发布，否则会把 `build-*`、`managed_components/`、日志和本机 `sdkconfig` 一并带出。
+如果 `binary/`、`pcb/`、`3Dmodel/` 或未跟踪的硬件文档需要一起发布，先把它们加入版本控制并提交，再重新执行 `git archive`。不要用“压缩整个工作目录”的方式发布，否则会把 `build-*`、`managed_components/`、日志和本机 `sdkconfig` 一并带出。
 
 发布前检查：
 

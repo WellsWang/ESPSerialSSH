@@ -65,8 +65,34 @@ firmware/                 产品固件（ESP-IDF 工程）
   sdkconfig.defaults      板级/项目默认配置
   sdkconfig.app           产品模式配置片段
 binary/                   预编译固件（bootloader/分区表/应用/整片镜像）
-tools/                    串口抓流、菜单、回环和会话测试脚本
+pcb/                      硬件设计源文件、原理图 PDF、Gerber 和 Interactive BOM
+3Dmodel/                  外壳 3D 模型：SolidCraft 源文件与 STEP 导出件
+tools/                    串口测试脚本和终端俄罗斯方块游戏
 ```
+
+### 目录与文件说明
+
+| 路径 | 说明 |
+|---|---|
+| `binary/` | 当前版本的预编译固件。`bootloader.bin`、`partition-table.bin`、`espserialssh.bin` 可分别烧录；`espserialssh-full.bin` 是三者合并的整片镜像；`SHA256SUMS.txt` 为校验和，详细说明见 `binary/README.md`。 |
+| `pcb/src/ESPSSHtty.eprj2` | EasyEDA Pro（嘉立创EDA专业版）PCB 工程源文件，可用对应 EDA 软件打开编辑。 |
+| `pcb/src/Schematic.pdf` | 原理图 PDF，便于直接查看电路连接。 |
+| `pcb/BOM/InteractiveBOM.html` | 交互式物料清单（Interactive BOM），用浏览器打开可对照 PCB 查看元件位置和型号。 |
+| `pcb/Gerber/Gerber.zip` | 制板文件包（Gerber），可提交给 PCB 厂商打样。 |
+| `3Dmodel/src/*.sc` | 外壳 3D 模型源文件（`upper.sc`、`bottom.sc`、`button.sc`），**需要使用 SolidCraft 软件打开和编辑**。 |
+| `3Dmodel/step/*.step` | 由源文件导出的标准 STEP 模型（`upper.step`、`bottom.step`、`button.step`），可用于其他 CAD 软件查看或 3D 打印。 |
+| `tools/termtris.py` | 终端俄罗斯方块游戏（经典版），使用 Python `curses`，适合在 Freedom 100 / VT100 终端中测试显示和按键。 |
+| `tools/termtris2.py` | 终端俄罗斯方块游戏（增强版，支持颜色/字符集选择、`--ascii`、`--seed` 等命令行选项），同样用于终端兼容性和交互测试。 |
+| `tools/menu_probe.py`、`session_probe.py`、`serial_capture.py`、`rs232_echo_test.py` | 菜单抓屏、SSH 会话、串口抓流和 RS-232 回环测试脚本。 |
+
+终端游戏运行示例（在已连接终端/SSH shell 中）：
+
+```bash
+python3 tools/termtris.py
+python3 tools/termtris2.py          # 需要单色/ASCII 字符集时加 --ascii
+```
+
+两款游戏的控制键基本一致：`W/A/S/D` 旋转和移动，空格硬降，`P` 暂停，`R` 重新开始，`Q` 退出；方向键也可用于移动和旋转。运行环境需要支持 `curses` 的终端（例如 80×24 的 TeleVideo 910）。
 
 产品源码和构建文件的完整说明见 `docs/source-tree.md`；发布清单见 `docs/release-manifest.md`。
 

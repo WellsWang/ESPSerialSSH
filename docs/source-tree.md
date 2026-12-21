@@ -12,6 +12,9 @@ ESPSerialSSH/
 ├─ LICENSE
 ├─ docs/                        项目文档（不参与编译）
 ├─ binary/                      预编译固件（发布用，不参与编译）
+├─ pcb/                         硬件设计（EasyEDA Pro 工程、原理图、BOM、Gerber）
+├─ 3Dmodel/                     外壳 3D 模型（SolidCraft 源文件与 STEP 导出件）
+├─ tools/                       串口测试脚本与终端游戏
 └─ firmware/                    产品固件（ESP-IDF 工程）
    ├─ CMakeLists.txt            ESP-IDF 项目入口
    ├─ partitions.csv            16 MB Flash 分区表
@@ -149,7 +152,8 @@ ESPSerialSSH/
 | `firmware/sdkconfig` | 当前构建生成的完整配置（由 defaults + 片段生成） |
 | `firmware/*.log` | 历史测试日志，不进入源码发布包 |
 | `.vscode/` | 编辑器配置 |
-| `PCB/` | 硬件设计文件，是否发布由发布范围决定 |
+
+说明：`pcb/`、`3Dmodel/`、`binary/` 和 `tools/` 是随仓库发布的硬件/模型/预编译固件/测试工具资料，不参与产品固件编译。
 
 ## 6. 最小构建集合
 

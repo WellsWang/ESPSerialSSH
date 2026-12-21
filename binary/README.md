@@ -16,7 +16,7 @@
 | 构建框架 | ESP-IDF v5.5.6 |
 | 应用大小 | `0xf3890`（997,520 字节）；factory 4 MB 分区剩余 76% |
 
-版本字符串为构建时的 Git 提交 `0e09d4a`，工作区跟踪文件干净；未跟踪的 `PCB/` 目录不参与固件编译。P14 包含 P13 的 TVI910 `vpa`/ANSI CSI 歧义修复、去掉 terminfo `hpa`/`vpa`，以及 P14 的终端 TX 真实空闲间隔节流修复。
+版本字符串为构建时的 Git 提交 `0e09d4a`，构建时工作区跟踪文件干净；`pcb/`、`3Dmodel/` 和 `tools/` 不参与固件编译。P14 包含 P13 的 TVI910 `vpa`/ANSI CSI 歧义修复、去掉 terminfo `hpa`/`vpa`，以及 P14 的终端 TX 真实空闲间隔节流修复。
 
 ## 文件清单
 
